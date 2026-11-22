@@ -67,6 +67,14 @@ import {
 } from '@/features/cases/schemas/proceduralActAnnulment.schema'
 import type { AnnulProceduralActFormValues } from '@/features/cases/types/proceduralActAnnulment'
 import { toAnnulProceduralActBody } from '@/features/cases/utils/toAnnulProceduralActBody'
+import { useLawyers } from '@/features/lawyers'
+import { useUpdateCase } from '@/features/cases/api/useUpdateCase'
+import { AssignResponsibleModal } from '@/features/cases/components/AssignResponsibleModal'
+import type {
+    AssignResponsibleFormErrors,
+    AssignResponsibleFormValues,
+} from '@/features/cases/types/responsibleAssignment'
+import { buildLawyerOptions } from '@/features/cases/utils/lawyerOptions'
 /**
  * Detalle de causa (HU22), en `/causas/:caseId`.
  *
@@ -144,6 +152,8 @@ const CASE_DELETED = 'Causa dada de baja. Se conserva el historial completo.'
  * (`cases/CAMBIOS.md`).
  */
 const ACT_ANNULLED = 'Acto anulado. El estado de la causa se recalculó.'
+/** El aviso de "Asignar responsable" (D-143), con el cierre del de "Modificar causa". */
+const RESPONSIBLE_ASSIGNED = 'Responsable asignado. El cambio queda asentado con usuario y fecha.'
 /**
  * Qué modal está abierto, con sus valores y sus errores. "Modificar causa"
  * lleva su propio estado, en `useCaseEdit`, porque también lo abre "Generar
@@ -162,6 +172,8 @@ type ModalState =
     | { kind: 'delete'; values: DeleteCaseFormValues; errors: DeleteCaseFormErrors }
     /** HU29: anular un acto procesal de la línea de vida. */
     | { kind: 'annulAct'; act: ProceduralAct; values: AnnulProceduralActFormValues; errors: AnnulProceduralActFormErrors }
+    /** D-143: asignarle abogado a una causa huérfana, sin el resto de "Modificar causa". */
+    | { kind: 'assignResponsible'; values: AssignResponsibleFormValues; errors: AssignResponsibleFormErrors }
     | null
 
 /** La pantalla con la causa ya cargada. */
@@ -188,6 +200,10 @@ function CaseDetail({ case: c }: { case: Case }) {
     const edit = useCaseEdit(c)
     const deleteCase = useDeleteCase(c.id)
     const annulAct = useAnnulProceduralAct(c.id)
+    const updateCase = useUpdateCase(c.id)
+    /* Los abogados de "Asignar responsable": la misma consulta que ya pide
+       `useCaseEdit` (misma clave), así que no sale dos veces. */
+    const lawyersQuery = useLawyers({ page: 1, limit: 100 })
     const queryClient = useQueryClient()
     const [modal, setModal] = useState<ModalState>(null)
 
@@ -273,6 +289,47 @@ function CaseDetail({ case: c }: { case: Case }) {
     function openAnnulAct(act: ProceduralAct) {
         if (!canAct) return
         setModal({ kind: 'annulAct', act, values: { reason: '' }, errors: {} })
+    }
+
+    /* D-143: "Asignar responsable" abre sólo el select del abogado. */
+    function openAssignResponsible() {
+        if (!canOperate) return
+        setModal({ kind: 'assignResponsible', values: { responsibleLawyerId: '' }, errors: {} })
+    }
+
+    /**
+     * Le asigna abogado a la causa huérfana con `PATCH /cases/{caseId}` y sólo
+     * `responsibleLawyerId` (D-143: `null` no se admite, hay que elegir uno).
+     * `useUpdateCase` reemplaza el detalle: el aviso de causa sin responsable
+     * deja de mostrarse y el encabezado nombra al abogado. Un 400 del campo se marca
+     * en él; el resto va al aviso con el mensaje del servidor.
+     */
+    function submitAssignResponsible(values: AssignResponsibleFormValues) {
+        const errors: AssignResponsibleFormErrors = values.responsibleLawyerId
+            ? {}
+            : { responsibleLawyerId: 'Elegí el abogado responsable.' }
+        setModal({ kind: 'assignResponsible', values, errors })
+        if (Object.keys(errors).length > 0) return
+        updateCase.mutate(
+            { responsibleLawyerId: Number(values.responsibleLawyerId) },
+            {
+                onSuccess: () => {
+                    toast('success', RESPONSIBLE_ASSIGNED)
+                    setModal(null)
+                },
+                onError: (error) => {
+                    if (!isApiError(error)) throw error
+                    const fieldError = error.isValidation ? error.details?.responsibleLawyerId : undefined
+                    if (fieldError) {
+                        setModal((m) => (m?.kind === 'assignResponsible'
+                            ? { ...m, errors: { responsibleLawyerId: fieldError } }
+                            : m))
+                        return
+                    }
+                    toast('error', error.message)
+                },
+            },
+        )
     }
 
     /* Actos interruptivos y prescripción sólo existen en el penal (D-50, D-52).
@@ -521,7 +578,9 @@ function CaseDetail({ case: c }: { case: Case }) {
                 }
             >
                 {/* Una causa huérfana (D-143): sigue vigente y sus plazos corren.
-                    Quien la opera la reasigna desde "Modificar causa". */}
+                    Quien la opera le asigna abogado con "Asignar responsable",
+                    un diálogo con sólo ese campo (también puede desde
+                    "Modificar causa"). */}
                 {orphan && (
                     <div className="vz-case-orphan" role="note">
                         <p>
@@ -529,7 +588,7 @@ function CaseDetail({ case: c }: { case: Case }) {
                             {c.orphanedAt && <> desde el {formatInstantDate(c.orphanedAt)}</>}. Sus plazos y su prescripción siguen corriendo.
                         </p>
                         {canOperate && (
-                            <Button variant="secondary" size="sm" onClick={edit.open}>
+                            <Button variant="secondary" size="sm" onClick={openAssignResponsible}>
                                 Asignar responsable
                             </Button>
                         )}
@@ -676,6 +735,19 @@ function CaseDetail({ case: c }: { case: Case }) {
                     saving={annulAct.isPending}
                     onChange={changeValue}
                     onConfirm={() => submitAnnulAct(modal.act, modal.values)}
+                    onCancel={() => setModal(null)}
+                />
+            )}
+            {modal?.kind === 'assignResponsible' && (
+                <AssignResponsibleModal
+                    caption={c.caption}
+                    values={modal.values}
+                    errors={modal.errors}
+                    lawyerOptions={buildLawyerOptions(lawyersQuery.data?.data ?? [], lawyer?.id ?? null)}
+                    lawyersFailed={lawyersQuery.isError}
+                    saving={updateCase.isPending}
+                    onChange={changeValue}
+                    onConfirm={() => submitAssignResponsible(modal.values)}
                     onCancel={() => setModal(null)}
                 />
             )}

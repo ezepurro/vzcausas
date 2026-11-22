@@ -82,14 +82,47 @@ describe('CaseDetailPage · causa huérfana', () => {
         expect(screen.queryByRole('button', { name: 'Asignar responsable' })).not.toBeInTheDocument()
     })
 
-    /* PATCH con `responsibleLawyerId: null` es 400 (D-143): hay que elegir uno.
-       Sin tocar nada, "Guardar cambios" cierra sin validar (CA-19.2): el
-       error sale al cambiar otro dato sin elegir abogado. */
-    it('"Asignar responsable" pide elegir un abogado y, al guardar, deja de ser huérfana', async () => {
+    /* "Asignar responsable" abre un diálogo con sólo el abogado, no todo
+       "Modificar causa" (cases/CAMBIOS.md). El PATCH lleva sólo
+       `responsibleLawyerId`: `null` es 400 (D-143), hay que elegir uno. */
+    it('"Asignar responsable" abre sólo el abogado, pide elegir uno y, al asignar, deja de ser huérfana', async () => {
         const { user } = renderPage('gestion')
         await header()
 
         await user.click(screen.getByRole('button', { name: 'Asignar responsable' }))
+        const dialog = screen.getByRole('dialog', { name: /Asignar responsable/ })
+        expect(screen.queryByRole('dialog', { name: /Modificar causa/ })).not.toBeInTheDocument()
+        // Un solo campo: el abogado, vacío de verdad.
+        expect(within(dialog).getAllByRole('combobox')).toHaveLength(1)
+        expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
+        const lawyer = within(dialog).getByLabelText(/^abogado responsable/i)
+        expect(lawyer).toHaveValue('')
+
+        await user.click(within(dialog).getByRole('button', { name: 'Asignar' }))
+        expect(await within(dialog).findByText('Elegí el abogado responsable.')).toBeInTheDocument()
+
+        await user.selectOptions(lawyer, within(lawyer).getByRole('option', { name: /Bustos/ }))
+        await user.click(within(dialog).getByRole('button', { name: 'Asignar' }))
+
+        await screen.findByText('Responsable asignado. El cambio queda asentado con usuario y fecha.')
+        expect(screen.queryByRole('dialog', { name: /Asignar responsable/ })).not.toBeInTheDocument()
+        const stored = db.cases.find((c) => c.id === 1)
+        expect(stored?.responsibleLawyerId).toBe(5)
+        expect(stored?.orphanedAt).toBeNull()
+        await waitFor(async () =>
+            expect(await header()).toHaveTextContent(new RegExp(`Responsable ${personNameIn('Bustos', 'Carolina')}`)),
+        )
+        expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    })
+
+    /* Desde "Modificar causa" también se reasigna. Sin tocar nada, "Guardar
+       cambios" cierra sin validar (CA-19.2): el error sale al cambiar otro
+       dato sin elegir abogado. */
+    it('"Modificar causa" de una huérfana pide elegir un abogado y, al guardar, deja de ser huérfana', async () => {
+        const { user } = renderPage('gestion')
+        await header()
+
+        await user.click(screen.getByRole('button', { name: 'Modificar causa' }))
         const dialog = screen.getByRole('dialog', { name: /Modificar causa/ })
         const lawyer = within(dialog).getByLabelText(/^abogado responsable/i)
         // Vacío de verdad: el select no muestra elegido a otro abogado.

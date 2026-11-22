@@ -216,7 +216,8 @@
 
 /* ─────────── causa huérfana ─────────── */
 /* Aviso de una causa sin abogado responsable (D-143), arriba de la barra de
-   prescripción: el texto y, para quien la opera, "Asignar responsable". */
+   prescripción: el texto y, para quien la opera, "Asignar responsable". Sin
+   recuadro ni fondo (pedido del equipo, 22/11/2026): solo el texto. */
 .vz-case-orphan {
   display: flex;
   flex-wrap: wrap;
@@ -224,15 +225,32 @@
   justify-content: space-between;
   gap: 8px 12px;
   margin-top: 16px;
-  padding: 10px 12px;
-  border: 1px solid var(--vz-warn-bd);
-  border-radius: var(--vz-r);
-  background: var(--vz-warn-bg);
   font-size: 13px;
   line-height: 1.45;
   color: var(--vz-warn);
 }
 .vz-case-orphan p { margin: 0; flex: 1 1 260px; }
+
+/* ─────────── causas activas de un cliente ─────────── */
+/* "Eliminar cliente" de un cliente con causas activas (HU11, CA-11.2): una
+   causa por renglón, la carátula entera y el estado debajo. */
+.vz-client-delete__label {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vz-muted);
+}
+.vz-client-cases { margin: 0; padding: 0; list-style: none; }
+.vz-client-cases__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--vz-border);
+}
+.vz-client-cases__item:last-child { border-bottom: 0; padding-bottom: 0; }
+.vz-client-cases__caption { font-size: 13px; line-height: 1.4; color: var(--vz-ink); }
+.vz-client-cases__state { font-size: 12px; font-weight: 600; color: var(--vz-muted); }
 
 /* ─────────── acciones sobre la causa ─────────── */
 /* "Sobre la causa", al pie del encabezado: acto interruptivo y marcar

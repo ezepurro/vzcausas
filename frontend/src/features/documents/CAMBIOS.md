@@ -67,3 +67,25 @@ modelos dados de baja en la lista, D-126) no va acá: está en
   a la `Papelera` y no se consulta por la API.
 
 Falta pedir el mismo cambio en el prototipo.
+
+---
+
+## 2026-11-22 — "Registrar modelo" propone el nombre con el del archivo
+
+**Pedido:** Luciano Cipolla. No está en el prototipo.
+
+**Ahora:** en "Registrar modelo formal", al elegir el archivo, "Nombre del
+modelo" se completa con el nombre del archivo sin `.docx`, cortado a 150
+caracteres (`changeTemplateFile`, `utils/templateNameFromFile.ts`). Sólo
+saca la extensión: no cambia guiones ni guiones bajos.
+
+- Si el nombre está vacío, o sigue siendo el que puso el sistema con el
+  archivo anterior, se pisa: al cambiar de archivo, el nombre cambia con él.
+- Si la persona escribió el nombre (antes o después de elegir el archivo),
+  no se toca.
+- Quitar el archivo no borra el nombre.
+- En "Modificar modelo formal" no se aplica: el nombre arranca con el del
+  modelo.
+
+Tests: `unit/documents/templateNameFromFile.test.ts` y
+`components/documents/DocumentTemplatesPage.test.tsx`.

@@ -43,8 +43,13 @@ en el prototipo, y esto es lo que se decidió (Luciano Cipolla):
   tarjeta de la carpeta (`responsibleLabel`, `UNASSIGNED_LABEL`).
 - **Aviso en el detalle**, arriba de la barra de prescripción: "Esta causa no
   tiene abogado responsable desde el …. Sus plazos y su prescripción siguen
-  corriendo.", con "Asignar responsable" para quien la opera (abre
-  "Modificar causa").
+  corriendo.", con "Asignar responsable" para quien la opera. Desde el
+  22/11/2026 el aviso va sin recuadro ni fondo amarillo (solo el texto), y
+  "Asignar responsable" abre un diálogo propio con sólo el select del
+  abogado (`AssignResponsibleModal`), no todo "Modificar causa": guarda con
+  `PATCH /cases/{caseId}` y sólo `responsibleLawyerId`, con el aviso
+  "Responsable asignado. El cambio queda asentado con usuario y fecha.".
+  Desde "Modificar causa" también se puede reasignar.
 - **Quién la opera** (V6 §4): la modifican, la reasignan y la dan de baja el
   Administrador y la Secretaría (`caseOperation`, sin cambios). **Sus actos,
   procesales e interruptivos, sólo el Administrador**, aunque no tenga ficha
@@ -194,7 +199,7 @@ desaparece. Se adaptaron (acordado el 14/11/2026):
 
 | Dónde | Prototipo | Ahora |
 |---|---|---|
-| Nota del diálogo | "La baja es lógica: el acto queda asentado como anulado en el ciclo de vida, con el motivo y quién lo anuló. Si abría un plazo, el plazo se cierra." | "La baja es lógica: el acto deja de mostrarse en el ciclo de vida y el estado de la causa se recalcula con el acto anterior." |
+| Nota del diálogo | "La baja es lógica: el acto queda asentado como anulado en el ciclo de vida, con el motivo y quién lo anuló. Si abría un plazo, el plazo se cierra." | "Se quita del ciclo de vida y la causa vuelve a su estado anterior." |
 | Ayuda del motivo | "Queda asentado en el ciclo de vida." | "Queda asentado en el historial de la causa." |
 | Aviso | "Acto anulado. Queda asentado en el ciclo de vida." | "Acto anulado. El estado de la causa se recalculó." (`info`) |
 
