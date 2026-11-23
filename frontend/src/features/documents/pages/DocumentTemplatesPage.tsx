@@ -18,6 +18,7 @@ import { toCreateDocumentTemplateBody } from '@/features/documents/utils/toCreat
 import { buildDocumentTemplatePatch, hasChanges } from '@/features/documents/utils/buildDocumentTemplatePatch'
 import { toUpdateDocumentTemplateBody } from '@/features/documents/utils/toUpdateDocumentTemplateBody'
 import { toFormErrors } from '@/features/documents/utils/toFormErrors'
+import { changeTemplateFile } from '@/features/documents/utils/templateNameFromFile'
 import { countLabel, jurisdictionsPhrase, summarizeByJurisdiction } from '@/features/documents/utils/templateFormat'
 import { JurisdictionCard } from '@/features/documents/components/JurisdictionCard'
 import { DocumentTemplateCard } from '@/features/documents/components/DocumentTemplateCard'
@@ -53,6 +54,9 @@ export function DocumentTemplatesPage() {
     const [modal, setModal] = useState<Modal>(null)
     const [values, setValues] = useState<DocumentTemplateFormValues>(() => emptyForm(null))
     const [errors, setErrors] = useState<DocumentTemplateErrors>({})
+    /* En el alta, el nombre que propuso el sistema con el archivo elegido, o
+       `null` si el nombre lo escribió la persona (`changeTemplateFile`). */
+    const [autoName, setAutoName] = useState<string | null>(null)
 
     const query = useDocumentTemplates({ limit: LIMIT, jurisdiction: jurisdiction ?? undefined })
     const create = useCreateDocumentTemplate()
@@ -69,7 +73,19 @@ export function DocumentTemplatesPage() {
     function openCreate() {
         setValues(emptyForm(jurisdiction))
         setErrors({})
+        setAutoName(null)
         setModal({ kind: 'create' })
+    }
+    /* Al elegir el archivo en el alta, el nombre del modelo se propone con el
+       del archivo, salvo que la persona lo haya escrito (`documents/CAMBIOS.md`). */
+    function changeCreateValue<K extends keyof DocumentTemplateFormValues>(key: K, value: DocumentTemplateFormValues[K]) {
+        if (key !== 'file') {
+            setValues((s) => ({ ...s, [key]: value }))
+            return
+        }
+        const change = changeTemplateFile(values, value as File | null, autoName)
+        setValues(change.values)
+        setAutoName(change.autoName)
     }
     function openEdit(template: DocumentTemplate) {
         // El archivo empieza vacío: sin uno nuevo, el modelo conserva el suyo.
@@ -277,7 +293,7 @@ export function DocumentTemplatesPage() {
                     values={values}
                     errors={errors}
                     saving={create.isPending}
-                    onChange={(key, value) => setValues((s) => ({ ...s, [key]: value }))}
+                    onChange={changeCreateValue}
                     onConfirm={submitCreate}
                     onCancel={closeModal}
                 />

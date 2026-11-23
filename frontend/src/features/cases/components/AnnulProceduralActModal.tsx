@@ -48,7 +48,7 @@ export function AnnulProceduralActModal({
             sub={actLabel}
             tone="danger"
             width="sm"
-            note="La baja es lógica: el acto deja de mostrarse en el ciclo de vida y el estado de la causa se recalcula con el acto anterior."
+            note="Se quita del ciclo de vida y la causa vuelve a su estado anterior."
             fields={fields}
             values={values}
             onChange={onChange}

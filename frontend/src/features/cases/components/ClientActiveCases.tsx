@@ -1,4 +1,4 @@
-import { DetailList, LoadError, LoadingState, Skeleton } from '@/shared/components/ui'
+import { LoadError, LoadingState, Skeleton } from '@/shared/components/ui'
 import { useProceduralStates } from '@/features/legal-params'
 import { useCases } from '@/features/cases/api/useCases'
 import { activeCasesOf } from '@/features/cases/utils/activeCases'
@@ -13,8 +13,9 @@ export interface ClientActiveCasesProps {
 
 /**
  * Las causas activas de un cliente: por qué no se puede dar de baja (HU11,
- * CA-11.2). La muestra el diálogo "Eliminar cliente" cuando el backend
- * responde `409 CLIENT_HAS_ACTIVE_CASES`, que no trae la lista.
+ * CA-11.2). La muestra el diálogo "Eliminar cliente" cuando el cliente tiene
+ * `activeCases > 0` o el backend responde `409 CLIENT_HAS_ACTIVE_CASES`, que
+ * no trae la lista.
  *
  * Vive en `cases` porque pide causas y estados procesales, y `clients` no
  * puede importar de `cases` (la flecha va `cases → clients`). Lo publica el
@@ -54,9 +55,17 @@ export function ClientActiveCases({ clientId }: ClientActiveCasesProps) {
     const states = [criminal, amparo, administrative].flatMap((q) => q.data?.data ?? [])
     const active = activeCasesOf(casesQuery.data?.data ?? [], states)
 
+    /* Una causa por renglón, con la carátula entera y el estado debajo. Con
+       `DetailList` el estado iba en una columna angosta y se partía a mitad de
+       palabra ("Contestació / n del informe"). */
     return (
-        <DetailList
-            items={active.map((c) => ({ label: c.caption, value: caseStateLabel(c.currentState) }))}
-        />
+        <ul className="vz-client-cases">
+            {active.map((c) => (
+                <li key={c.id} className="vz-client-cases__item">
+                    <span className="vz-client-cases__caption">{c.caption}</span>
+                    <span className="vz-client-cases__state">{caseStateLabel(c.currentState)}</span>
+                </li>
+            ))}
+        </ul>
     )
 }

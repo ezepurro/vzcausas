@@ -122,7 +122,7 @@ describe('CaseDetailPage · anular acto procesal (HU-29)', () => {
         expect(within(dialog).getByText(`${OPOSICION} · 09/09/2026`)).toBeInTheDocument()
         expect(
             within(dialog).getByText(
-                'La baja es lógica: el acto deja de mostrarse en el ciclo de vida y el estado de la causa se recalcula con el acto anterior.',
+                'Se quita del ciclo de vida y la causa vuelve a su estado anterior.',
             ),
         ).toBeInTheDocument()
         const reason = within(dialog).getByLabelText(/^Motivo de la anulación \(opcional\)/)

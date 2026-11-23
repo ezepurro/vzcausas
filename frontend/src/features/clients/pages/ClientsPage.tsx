@@ -32,9 +32,16 @@ import { usePageTitle } from '@/shared/hooks/usePageTitle'
 const LIMIT = 20
 
 /**
+ * El aviso de un cliente con causas activas, antes de llamar al servidor. Es
+ * el mismo texto del `409 CLIENT_HAS_ACTIVE_CASES`: el contrato lo dispara con
+ * `activeCases > 0`, que la tabla ya trae (`clients/CAMBIOS.md`).
+ */
+const HAS_ACTIVE_CASES = 'No se puede dar de baja el cliente porque tiene causas activas.'
+
+/**
  * Qué diálogo está abierto y sobre qué cliente: un solo estado, no varios
- * booleanos que se pueden contradecir. En la baja, `blocked` es el mensaje
- * del `409 CLIENT_HAS_ACTIVE_CASES` cuando el backend no la deja hacer.
+ * booleanos que se pueden contradecir. En la baja, `blocked` es por qué no
+ * se puede: el aviso previo o el mensaje del `409 CLIENT_HAS_ACTIVE_CASES`.
  */
 type Modal =
     | { kind: 'create' }
@@ -56,8 +63,8 @@ const EMPTY_DELETION: DeleteClientFormValues = { reason: '' }
 
 export interface ClientsPageProps {
     /**
-     * Las causas activas de un cliente, para cuando el backend no deja darlo
-     * de baja (CA-11.2). La arma `cases` (`ClientActiveCases`), que este
+     * Las causas activas de un cliente, para cuando no se puede dar de baja
+     * (CA-11.2). La arma `cases` (`ClientActiveCases`), que este
      * módulo no puede importar: la pasa el router (`app/router/ClientsRoute`).
      * Sin ella, el diálogo muestra sólo el mensaje.
      */
@@ -118,10 +125,13 @@ export function ClientsPage({ renderActiveCases }: ClientsPageProps) {
         setErrors({})
         setModal({kind: 'edit', client})
     }
+    /* CA-11.2: con causas activas no procede. Se avisa al abrir, sin pedir
+       motivo ni llamar al servidor: el 409 queda de respaldo, por si le
+       registraron una causa después de cargar la tabla. */
     function openDelete(client: Client) {
         setDeletion(EMPTY_DELETION)
         setDeletionErrors({})
-        setModal({kind: 'delete', client, blocked: null})
+        setModal({kind: 'delete', client, blocked: client.activeCases > 0 ? HAS_ACTIVE_CASES : null})
     }
     function closeModal() {
         setModal(null)
@@ -211,7 +221,9 @@ export function ClientsPage({ renderActiveCases }: ClientsPageProps) {
             },
             onError: (error) => {
                 if (!isApiError(error)) throw error
-                // CA-11.2: con causas activas no procede; el diálogo muestra cuáles.
+                /* CA-11.2: con causas activas no procede; el diálogo pasa a
+                   mostrar cuáles, sin motivo. Llega acá sólo si la tabla
+                   estaba vieja: si no, `openDelete` ya lo avisó. */
                 if (error.is('CLIENT_HAS_ACTIVE_CASES')) {
                     setModal({kind: 'delete', client, blocked: error.message})
                     return

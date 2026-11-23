@@ -1,11 +1,15 @@
 import type { ReactNode } from 'react'
 import { FormModal, type FieldSpec } from '@/shared/components/forms'
+import { Button, Modal } from '@/shared/components/ui'
 import { CLIENT_DELETION_MAX_LENGTH, type DeleteClientFormErrors } from '@/features/clients/schemas/clientDeletion.schema'
 import type { DeleteClientFormValues } from '@/features/clients/types/clientDeletion'
 
-/** Lo que muestra el diálogo cuando el backend no deja dar de baja al cliente. */
+/** Lo que muestra el diálogo cuando el cliente no se puede dar de baja. */
 export interface DeleteClientBlocked {
-    /** El mensaje del `409 CLIENT_HAS_ACTIVE_CASES`, tal como lo manda el backend. */
+    /**
+     * Por qué: el aviso previo (`activeCases > 0`) o el mensaje del
+     * `409 CLIENT_HAS_ACTIVE_CASES`, tal como lo manda el backend.
+     */
     message: string
     /** La lista de sus causas activas: la arma `cases` (`ClientActiveCases`). */
     activeCases: ReactNode
@@ -16,7 +20,10 @@ export interface DeleteClientModalProps {
     clientName: string
     values: DeleteClientFormValues
     errors: DeleteClientFormErrors
-    /** `null` hasta que el backend responda `409`: ahí el diálogo dice por qué y no deja confirmar. */
+    /**
+     * Con valor, el cliente no se puede dar de baja: el diálogo dice por qué,
+     * lista sus causas activas y sólo ofrece "Cerrar". `null`, la baja normal.
+     */
     blocked: DeleteClientBlocked | null
     /** true mientras la baja está en vuelo: bloquea el confirmar. */
     saving: boolean
@@ -32,10 +39,9 @@ export interface DeleteClientModalProps {
  * (CA-11.7) y queda en la auditoría.
  *
  * Con causas activas no procede (D-122): el prototipo deja eliminar y sólo
- * avisa cuántas tiene, pero manda el contrato. Cuando el backend responde
- * `409`, el diálogo muestra su mensaje y la lista de causas activas
- * (CA-11.2), y "Eliminar" queda deshabilitado: volver a intentarlo daría lo
- * mismo.
+ * avisa cuántas tiene, pero manda el contrato. Con `blocked`, el diálogo no
+ * es un formulario: dice por qué, lista las causas activas (CA-11.2) y sólo
+ * ofrece "Cerrar", sin motivo ni "Eliminar" (`clients/CAMBIOS.md`).
  *
  * No valida ni da de baja: recibe los errores ya calculados y avisa con
  * `onConfirm`.
@@ -43,6 +49,26 @@ export interface DeleteClientModalProps {
 export function DeleteClientModal({
     clientName, values, errors, blocked, saving, onChange, onConfirm, onCancel,
 }: DeleteClientModalProps) {
+    if (blocked) {
+        return (
+            <Modal
+                title="Eliminar cliente"
+                sub={clientName}
+                width="sm"
+                onClose={onCancel}
+                footer={<Button variant="secondary" onClick={onCancel}>Cerrar</Button>}
+            >
+                {/* `alert`: si llega por el 409, aparece después de confirmar, y
+                    un lector de pantalla lo tiene que leer sin ir a buscarlo. */}
+                <p className="vz-modal__note vz-modal__note--danger">
+                    <span role="alert">{blocked.message}</span>
+                </p>
+                <p className="vz-client-delete__label">Sus causas activas</p>
+                {blocked.activeCases}
+            </Modal>
+        )
+    }
+
     const fields: FieldSpec[] = [
         {
             k: 'reason',
@@ -60,18 +86,13 @@ export function DeleteClientModal({
             sub={clientName}
             tone="danger"
             width="sm"
-            /* `alert`: el aviso llega después de confirmar, y un lector de
-               pantalla lo tiene que leer sin que el foco vaya a buscarlo. */
-            note={blocked && <span role="alert">{blocked.message}</span>}
             fields={fields}
             values={values}
             onChange={onChange}
             okLabel="Eliminar"
-            okDisabled={saving || blocked !== null}
+            okDisabled={saving}
             onConfirm={onConfirm}
             onCancel={onCancel}
-        >
-            {blocked?.activeCases}
-        </FormModal>
+        />
     )
 }

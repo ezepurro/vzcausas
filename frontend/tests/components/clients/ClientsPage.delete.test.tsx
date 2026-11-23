@@ -94,29 +94,64 @@ describe('ClientsPage · dar de baja un cliente (HU-11)', () => {
         expect(stored(13)).toMatchObject({ active: false, deactivation: { reason: 'Cliente cargado dos veces.' } })
     })
 
-    /* CA-11.2: con causas activas responde 409, no cambia nada y muestra sus
-       causas activas, sin las terminales. Se le pasa a GÓMEZ la 9, que está
-       "Archivada", para ver que no se lista. */
-    it('con causas activas no lo da de baja y muestra cuáles son', async () => {
+    /* CA-11.2: con causas activas no procede. Como la tabla trae
+       `activeCases`, el diálogo lo avisa al abrir, sin pedir motivo ni llamar
+       al servidor (`clients/CAMBIOS.md`), y lista sus causas activas, sin las
+       terminales. Se le pasa a GÓMEZ la 9, que está "Archivada", para ver que
+       no se lista. */
+    it('con causas activas avisa al abrir, muestra cuáles son y no ofrece motivo ni "Eliminar"', async () => {
         const archived = db.cases.find((c) => c.id === 9)
         if (archived) archived.clientId = 1
+        let deleteCalled = false
+        const onRequest = ({ request }: { request: Request }) => {
+            if (request.method === 'DELETE') deleteCalled = true
+        }
+        server.events.on('request:start', onRequest)
         const { user } = renderPage()
         const dialog = await openDelete(user, GOMEZ)
 
-        await confirm(user, dialog)
-
-        expect(
-            await within(dialog).findByText('No se puede dar de baja el cliente porque tiene causas activas.'),
-        ).toBeInTheDocument()
+        expect(within(dialog).getByText('No se puede dar de baja el cliente porque tiene causas activas.')).toBeInTheDocument()
         expect(await within(dialog).findByText('GÓMEZ, Ariel Fernando p.s.a. Robo calificado')).toBeInTheDocument()
         expect(within(dialog).getByText('GÓMEZ, Ariel Fernando p.s.a. Amenazas coactivas')).toBeInTheDocument()
         expect(within(dialog).queryByText('BARRIONUEVO, Héctor M. p.s.a. Hurto simple')).not.toBeInTheDocument()
+        expect(within(dialog).queryByLabelText(/^motivo/i)).not.toBeInTheDocument()
+        expect(within(dialog).queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument()
 
-        // La fila sigue en la tabla y el cliente sigue vigente. El nombre está
-        // también en el subtítulo del diálogo: se busca el de la tabla.
-        expect(screen.getByRole('dialog')).toBeInTheDocument()
-        expect(await screen.findByText(GOMEZ, { selector: '.vz-table__primary' })).toBeInTheDocument()
+        // El del pie: la "×" también se llama "Cerrar".
+        await user.click(within(dialog).getByText('Cerrar', { selector: 'button' }))
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        server.events.removeListener('request:start', onRequest)
+        expect(deleteCalled).toBe(false)
         expect(stored(1)?.active).toBe(true)
+    })
+
+    /* El 409 queda de respaldo: la tabla decía 0 causas activas (estaba
+       vieja) y el backend no deja. El diálogo pasa al mismo modo, sin motivo. */
+    it('si el backend responde 409, pasa a mostrar sus causas activas sin motivo', async () => {
+        server.use(
+            http.delete('*/clients/:clientId', () =>
+                HttpResponse.json(
+                    errorBody('CLIENT_HAS_ACTIVE_CASES', 'No se puede dar de baja el cliente porque tiene causas activas.'),
+                    { status: 409 },
+                ),
+            ),
+        )
+        const { user } = renderPage()
+        const dialog = await openDelete(user, JUAREZ)
+        expect(within(dialog).getByLabelText(/^motivo \(opcional\)/i)).toBeInTheDocument()
+
+        await confirm(user, dialog)
+
+        const blocked = await screen.findByRole('dialog', { name: /Eliminar cliente/ })
+        expect(
+            await within(blocked).findByText('No se puede dar de baja el cliente porque tiene causas activas.'),
+        ).toBeInTheDocument()
+        expect(within(blocked).queryByLabelText(/^motivo/i)).not.toBeInTheDocument()
+        expect(within(blocked).getByText('Cerrar', { selector: 'button' })).toBeInTheDocument()
+        expect(within(blocked).queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument()
+        // La fila vuelve a la tabla y el cliente sigue vigente.
+        expect(await screen.findByText(JUAREZ, { selector: '.vz-table__primary' })).toBeInTheDocument()
+        expect(stored(18)?.active).toBe(true)
     })
 
     /* CA-11.9: ya lo dieron de baja. El texto del aviso es el del backend. */
