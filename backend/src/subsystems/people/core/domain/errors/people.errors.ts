@@ -73,6 +73,19 @@ export class EmptyLawyerUpdateError extends ValidationError {
 }
 
 /**
+ * Emitted by `Client.update` (HU10) when the `PATCH` brings no field to
+ * change: the contract asks for at least one (CA-10.1). Same `details` as
+ * {@link EmptyLawyerUpdateError}, so every `PATCH` answers alike.
+ */
+export class EmptyClientUpdateError extends ValidationError {
+  constructor() {
+    super("VALIDATION_ERROR", "Los datos enviados no son válidos.", {
+      body: "Debe enviarse al menos un campo para modificar.",
+    });
+  }
+}
+
+/**
  * Emitted by `RegisterClient` (HU-8) when the document already belongs to
  * a **current** client (CA-8.4), whether it is a DNI or a passport (D-108).
  *
@@ -94,6 +107,49 @@ export class ClientDniAlreadyExistsError extends ConflictError {
       "CLIENT_DNI_ALREADY_EXISTS",
       "Ya existe un cliente registrado con ese DNI.",
       { field: "documentNumber" },
+    );
+  }
+}
+
+/**
+ * Emitted by `DeactivateLawyer` (HU15, D-143) when the lawyer still has an active case that the
+ * distribution leaves out: neither handed to a lawyer nor marked "Sin asignar". A case that does
+ * not appear **never** becomes orphaned by omission: nobody saw it in the form, for example one
+ * assigned while the form was open. The client asks again for the lawyer's cases and rebuilds it.
+ */
+export class LawyerHasDependenciesError extends ConflictError {
+  constructor() {
+    super(
+      "LAWYER_HAS_DEPENDENCIES",
+      "El abogado tiene causas activas sin reasignar ni dejar sin asignar.",
+    );
+  }
+}
+
+/**
+ * Emitted by `CaseReassignmentPlan` and `DeactivateLawyer` (HU15, D-143) when the distribution of
+ * the lawyer's cases is wrong. It is a datum of the form to correct (D-22), so the detail is on
+ * `reassignments` and not a code of its own.
+ */
+export class InvalidReassignmentsError extends ValidationError {
+  constructor(reason: string) {
+    super("VALIDATION_ERROR", "Los datos enviados no son válidos.", {
+      reassignments: reason,
+    });
+  }
+}
+
+/**
+ * Emitted by `DeactivateClient` (HU11) when the client still has active
+ * cases (CA-11.2, D-122): if the case is alive, the client is still part of
+ * the firm (RN1). Cases in a terminal state and cases given de baja do not
+ * count. The screen lists the active ones with `GET /cases?clientId=`.
+ */
+export class ClientHasActiveCasesError extends ConflictError {
+  constructor() {
+    super(
+      "CLIENT_HAS_ACTIVE_CASES",
+      "No se puede dar de baja el cliente porque tiene causas activas.",
     );
   }
 }

@@ -1,14 +1,18 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { useCan } from '@/app/access/useCan'
 import { useGoBack } from '@/app/router/useGoBack'
 import { useCurrentUser } from '@/app/providers/AuthContext'
 import { useToast } from '@/app/providers/ToastContext'
+import { useBackgroundTasks } from '@/app/providers/BackgroundTasksContext'
+import { useStillShowing } from '@/shared/hooks/useStillShowing'
 import { isApiError } from '@/shared/api/ApiError'
-import { Breadcrumbs, Button, Icon, Panel, type BreadcrumbItem } from '@/shared/components/ui'
-import { formatDate, todayIsoDate } from '@/shared/lib/dates'
-import { formatPersonFullName } from '@/shared/lib/personName'
+import { Breadcrumbs, Button, Icon, LoadError, Panel, type BreadcrumbItem } from '@/shared/components/ui'
+import { usePageTitle } from '@/shared/hooks/usePageTitle'
+import { formatDate, formatInstantDate, todayIsoDate } from '@/shared/lib/dates'
 import { useCase } from '@/features/cases/api/useCase'
+import { casesListPath } from '@/features/cases/utils/casesListPath'
 import { useCaseEdit } from '@/features/cases/api/useCaseEdit'
 import { useCaseTimeline } from '@/features/cases/api/useCaseTimeline'
 import { useCreateCaseFolder } from '@/features/cases/api/useCreateCaseFolder'
@@ -38,7 +42,7 @@ import type { Case, CaseLegalQualification } from '@/features/cases/types/case'
 import type { InterruptiveActFormValues } from '@/features/cases/types/interruptiveAct'
 import type { PrescriptionDeclarationFormValues } from '@/features/cases/types/prescriptionDeclaration'
 import type { ProceduralAct } from '@/features/cases/types/proceduralAct'
-import { caseOperation, isResponsibleLawyer } from '@/features/cases/utils/responsibleLawyer'
+import { canActOnCase, caseActors, caseOperation, isOrphanCase } from '@/features/cases/utils/responsibleLawyer'
 import { sacLabel } from '@/features/cases/utils/sac'
 import { toCreateInterruptiveActBody } from '@/features/cases/utils/toCreateInterruptiveActBody'
 import { toDeclarePrescriptionBody } from '@/features/cases/utils/toDeclarePrescriptionBody'
@@ -54,6 +58,23 @@ import { useDownloadCaseDocument } from '@/features/cases/api/useDownloadCaseDoc
 import { CaseDocumentsCard } from '@/features/cases/components/CaseDocumentsCard'
 import type { CaseDocument } from '@/features/cases/types/caseDocument'
 import { documentDownloadName } from '@/features/cases/utils/caseDocument'
+import { refreshCaseAfterAct } from '@/features/cases/api/refreshCaseAfterAct'
+import { useAnnulProceduralAct } from '@/features/cases/api/useAnnulProceduralAct'
+import { AnnulProceduralActModal } from '@/features/cases/components/AnnulProceduralActModal'
+import {
+    validateAnnulProceduralAct,
+    type AnnulProceduralActFormErrors,
+} from '@/features/cases/schemas/proceduralActAnnulment.schema'
+import type { AnnulProceduralActFormValues } from '@/features/cases/types/proceduralActAnnulment'
+import { toAnnulProceduralActBody } from '@/features/cases/utils/toAnnulProceduralActBody'
+import { useLawyers } from '@/features/lawyers'
+import { useUpdateCase } from '@/features/cases/api/useUpdateCase'
+import { AssignResponsibleModal } from '@/features/cases/components/AssignResponsibleModal'
+import type {
+    AssignResponsibleFormErrors,
+    AssignResponsibleFormValues,
+} from '@/features/cases/types/responsibleAssignment'
+import { buildLawyerOptions } from '@/features/cases/utils/lawyerOptions'
 /**
  * Detalle de causa (HU22), en `/causas/:caseId`.
  *
@@ -88,11 +109,15 @@ export function CaseDetailPage() {
        esté creada, y eso lo dice la causa (CA-38.5). */
     useCaseTimeline(caseId)
     // Al listado o a Inicio, según de dónde se entró.
-    const goBack = useGoBack('/causas')
+    /* La flecha, la miga y la vuelta tras la baja llevan al último listado,
+       con sus filtros (`casesListPath`, cases/CAMBIOS.md). */
+    const goBack = useGoBack(casesListPath())
 
     const c = query.data
+    // La carátula: es como se reconoce una causa entre varias pestañas (H-20).
+    usePageTitle(c?.caption)
     const crumbs: BreadcrumbItem[] = [
-        { label: 'Causas', onClick: () => navigate('/causas') },
+        { label: 'Causas', onClick: () => navigate(casesListPath()) },
         { label: c ? sacLabel(c.sacNumber) : '…' },
     ]
 
@@ -103,10 +128,9 @@ export function CaseDetailPage() {
         body = <CaseDetailSkeleton />
     } else if (query.isError) {
         body = (
-            <Empty
-                title="No se pudo cargar la causa"
-                text={isApiError(query.error) ? query.error.message : 'Ocurrió un error inesperado.'}
-            />
+            <Panel>
+                <LoadError title="No se pudo cargar la causa" error={query.error} onRetry={() => void query.refetch()} retrying={query.isFetching} />
+            </Panel>
         )
     } else {
         body = <CaseDetail case={query.data} />
@@ -123,6 +147,14 @@ export function CaseDetailPage() {
 /** El aviso de "Dar de baja", del prototipo. */
 const CASE_DELETED = 'Causa dada de baja. Se conserva el historial completo.'
 /**
+ * El aviso de "Anular acto procesal" (HU29). No es el del prototipo ("Queda
+ * asentado en el ciclo de vida"): por D-124 el acto deja de mostrarse
+ * (`cases/CAMBIOS.md`).
+ */
+const ACT_ANNULLED = 'Acto anulado. El estado de la causa se recalculó.'
+/** El aviso de "Asignar responsable" (D-143), con el cierre del de "Modificar causa". */
+const RESPONSIBLE_ASSIGNED = 'Responsable asignado. El cambio queda asentado con usuario y fecha.'
+/**
  * Qué modal está abierto, con sus valores y sus errores. "Modificar causa"
  * lleva su propio estado, en `useCaseEdit`, porque también lo abre "Generar
  * expediente".
@@ -138,6 +170,10 @@ type ModalState =
           errors: PrescriptionDeclarationFormErrors
       }
     | { kind: 'delete'; values: DeleteCaseFormValues; errors: DeleteCaseFormErrors }
+    /** HU29: anular un acto procesal de la línea de vida. */
+    | { kind: 'annulAct'; act: ProceduralAct; values: AnnulProceduralActFormValues; errors: AnnulProceduralActFormErrors }
+    /** D-143: asignarle abogado a una causa huérfana, sin el resto de "Modificar causa". */
+    | { kind: 'assignResponsible'; values: AssignResponsibleFormValues; errors: AssignResponsibleFormErrors }
     | null
 
 /** La pantalla con la causa ya cargada. */
@@ -148,6 +184,7 @@ function CaseDetail({ case: c }: { case: Case }) {
     const showPrescription = useCan('cases.declarePrescription')
     const operateAnyCase = useCan('cases.operateAnyCase')
     const declarePrescriptionAnyCase = useCan('cases.declarePrescriptionAnyCase')
+    const actOnOrphanCase = useCan('cases.actOnOrphanCase')
     const timeline = useCaseTimeline(c.id)
     /* Los documentos se leen de la carpeta: sin ella creada no hay pedido (CA-38.5). */
     const folderCreated = c.folder?.status === 'CREATED'
@@ -158,33 +195,141 @@ function CaseDetail({ case: c }: { case: Case }) {
     const declarePrescription = useDeclarePrescription(c.id)
     const declareQualificationPrescription = useDeclareQualificationPrescription(c.id)
     const createFolder = useCreateCaseFolder(c.id)
+    const tasks = useBackgroundTasks()
+    const isHere = useStillShowing(c.id)
     const edit = useCaseEdit(c)
     const deleteCase = useDeleteCase(c.id)
+    const annulAct = useAnnulProceduralAct(c.id)
+    const updateCase = useUpdateCase(c.id)
+    /* Los abogados de "Asignar responsable": la misma consulta que ya pide
+       `useCaseEdit` (misma clave), así que no sale dos veces. */
+    const lawyersQuery = useLawyers({ page: 1, limit: 100 })
+    const queryClient = useQueryClient()
     const [modal, setModal] = useState<ModalState>(null)
 
     /* Sólo el abogado responsable registra los actos de esta causa, procesales
-       e interruptivos (D-30, D-50). No es un permiso por rol: depende de la causa. */
-    const isResponsible = isResponsibleLawyer(c, lawyer?.id ?? null)
+       e interruptivos (D-30, D-50), o el Administrador si es huérfana (D-143).
+       Depende de la causa: lo resuelve `canActOnCase`. */
+    const canAct = canActOnCase(c, lawyer?.id ?? null, actOnOrphanCase)
+    const orphan = isOrphanCase(c)
     /* Modificar, dar de baja, la carpeta y "Marcar prescripta" (D-110): el
        responsable, o un rol que opera cualquier causa. */
     const { canOperate, canDeclarePrescription } = caseOperation(c, lawyer?.id ?? null, {
         operate: operateAnyCase,
         declarePrescription: declarePrescriptionAnyCase,
     })
-    const notResponsibleNote = `Solo el abogado responsable (${formatPersonFullName(c.responsibleLawyer)}) modifica o da de baja la causa.`
+    /**
+     * "Crear carpeta" / "Reintentar" (HU39) como tarea en segundo plano
+     * (`api/caseTasks.ts`): la persona puede irse y una tarjeta le avisa cómo
+     * terminó, aun después de un F5. Si sigue en esta causa cuando termina, el
+     * resultado ya lo muestra "Carpeta en Drive" y la tarjeta se saca, salvo
+     * que Drive todavía no haya contestado (`CREATING`) o que no haya llegado
+     * respuesta: ahí la tarjeta sigue preguntando.
+     */
+    function requestFolder() {
+        const caseId = c.id
+        const work = createFolder.mutateAsync()
+        const taskId = tasks.start({ kind: 'cases.folder', subject: c.caption, params: { caseId }, work })
+        work.then(
+            (folder) => {
+                if (isHere(caseId) && folder.status !== 'CREATING') tasks.dismiss(taskId)
+            },
+            (error: unknown) => {
+                if (isHere(caseId) && !(isApiError(error) && error.isNetworkError)) tasks.dismiss(taskId)
+            },
+        )
+    }
+
+    /* Quién puede lo que el usuario no puede. En una huérfana no hay abogado
+       que nombrar: los actos son del Administrador (D-143). */
+    const actors = caseActors(c)
+    const notResponsibleNote = `${actors.operate} modifica o da de baja la causa.`
+    /* Las notas visibles que explican los botones deshabilitados (H-53): el
+       `title` no se ve en el teléfono ni se alcanza con el teclado. Va una
+       por zona, pegada a sus botones, y dice sólo lo que está bloqueado ahí
+       (tanda 18 de `docs/auditoria-front`): quien opera cualquier causa
+       (Administrador, Secretaría) igual no registra sus actos. */
+    /* La del encabezado: "Registrar acto procesal", "Modificar causa", "Dar de
+       baja" y, en la línea de vida, "Registrar el primer acto". */
+    const headNoteId = useId()
+    const headNote = canAct
+        ? null
+        : canOperate
+            ? `${actors.acts} registra actos.`
+            : actors.actsAndOperateNote
+    /* La de la fila "Sobre la causa": "Registrar acto interruptivo", "Marcar
+       toda la causa prescripta" y "Marcar prescripta" de cada calificación. */
+    const caseActionsNoteId = useId()
+    const caseActionsNote = canAct
+        ? null
+        : showPrescription && !canDeclarePrescription
+            ? `${actors.acts} registra actos interruptivos y marca prescripta la causa o sus calificaciones.`
+            : `${actors.acts} registra actos interruptivos.`
     const goRegisterAct = () => navigate(`/causas/${c.id}/acto`)
 
-    /* Los actos de una causa prescripta no se modifican (D-99): ahí la línea
-       de vida no ofrece "Modificar" (ver cases/CAMBIOS.md). */
+    /* Los actos de una causa prescripta no se modifican ni se anulan (D-99,
+       D-124): ahí la línea de vida no ofrece "Modificar" ni "Anular" (ver
+       cases/CAMBIOS.md). */
     const canModifyActs = c.prescriptionDeclaration === null
 
+    /* Sólo el responsable modifica y anula los actos (D-30): para los demás,
+       "Modificar" y "Anular" van deshabilitados con esta nota, como "Registrar
+       acto procesal". Antes estaba habilitado y avisaba al tocarlo (tanda 15
+       de `docs/auditoria-front`). */
+    const modifyBlockedNote = canAct
+        ? null
+        : `${actors.acts} modifica y anula los actos procesales.`
+
     function modifyAct(act: ProceduralAct) {
-        // Como al registrar un acto interruptivo: el botón está para todos y avisa quién puede.
-        if (!isResponsible) {
-            toast('info', 'Solo el abogado responsable de la causa modifica sus actos procesales.')
-            return
-        }
+        if (!canAct) return
         navigate(`/causas/${c.id}/acto/${act.id}`)
+    }
+
+    /* HU29: "Anular" abre el diálogo ahí mismo, sin salir del detalle. */
+    function openAnnulAct(act: ProceduralAct) {
+        if (!canAct) return
+        setModal({ kind: 'annulAct', act, values: { reason: '' }, errors: {} })
+    }
+
+    /* D-143: "Asignar responsable" abre sólo el select del abogado. */
+    function openAssignResponsible() {
+        if (!canOperate) return
+        setModal({ kind: 'assignResponsible', values: { responsibleLawyerId: '' }, errors: {} })
+    }
+
+    /**
+     * Le asigna abogado a la causa huérfana con `PATCH /cases/{caseId}` y sólo
+     * `responsibleLawyerId` (D-143: `null` no se admite, hay que elegir uno).
+     * `useUpdateCase` reemplaza el detalle: el aviso de causa sin responsable
+     * deja de mostrarse y el encabezado nombra al abogado. Un 400 del campo se marca
+     * en él; el resto va al aviso con el mensaje del servidor.
+     */
+    function submitAssignResponsible(values: AssignResponsibleFormValues) {
+        const errors: AssignResponsibleFormErrors = values.responsibleLawyerId
+            ? {}
+            : { responsibleLawyerId: 'Elegí el abogado responsable.' }
+        setModal({ kind: 'assignResponsible', values, errors })
+        if (Object.keys(errors).length > 0) return
+        updateCase.mutate(
+            { responsibleLawyerId: Number(values.responsibleLawyerId) },
+            {
+                onSuccess: () => {
+                    toast('success', RESPONSIBLE_ASSIGNED)
+                    setModal(null)
+                },
+                onError: (error) => {
+                    if (!isApiError(error)) throw error
+                    const fieldError = error.isValidation ? error.details?.responsibleLawyerId : undefined
+                    if (fieldError) {
+                        setModal((m) => (m?.kind === 'assignResponsible'
+                            ? { ...m, errors: { responsibleLawyerId: fieldError } }
+                            : m))
+                        return
+                    }
+                    toast('error', error.message)
+                },
+            },
+        )
     }
 
     /* Actos interruptivos y prescripción sólo existen en el penal (D-50, D-52).
@@ -192,14 +337,9 @@ function CaseDetail({ case: c }: { case: Case }) {
     const showCaseActions = c.jurisdiction === 'CRIMINAL' && c.prescriptionDeclaration === null
 
     function openInterruptive() {
-        // Como en el prototipo: el botón está para todos y avisa quién puede.
-        if (!isResponsible) {
-            toast(
-                'info',
-                `Solo el abogado responsable de la causa (${formatPersonFullName(c.responsibleLawyer)}) registra actos interruptivos.`,
-            )
-            return
-        }
+        /* Deshabilitado para quien no es el responsable (D-30), como "Registrar
+           acto procesal". Antes avisaba al tocarlo, como el prototipo (tanda 15). */
+        if (!canAct) return
         setModal({ kind: 'interruptive', values: { name: '', actDate: todayIsoDate(), notes: '' }, errors: {} })
     }
 
@@ -332,10 +472,47 @@ function CaseDetail({ case: c }: { case: Case }) {
         deleteCase.mutate(toDeleteCaseBody(values), {
             onSuccess: () => {
                 toast('info', CASE_DELETED)
-                navigate('/causas')
+                navigate(casesListPath())
             },
             onError: handleApiError,
         })
+    }
+
+    /**
+     * Anula el acto (HU29) y se queda en el detalle, que ya muestra la causa
+     * recalculada: la mutación termina cuando llegaron la causa y la línea de
+     * vida nuevas (CA-29.1). El motivo es opcional. El aviso es `info`, como
+     * el de una baja.
+     *
+     * Un 400 del motivo se marca en el campo. Los demás rechazos (403 si
+     * cambió el responsable, 422 si la marcaron prescripta, 404 si otro ya lo
+     * anuló) se avisan con el texto del backend y cierran el diálogo: no hay
+     * nada que corregir ahí. Con el 404 se vuelve a pedir la causa, que ya no
+     * tiene ese acto.
+     */
+    function submitAnnulAct(act: ProceduralAct, values: AnnulProceduralActFormValues) {
+        const errors = validateAnnulProceduralAct(values)
+        setModal({ kind: 'annulAct', act, values, errors })
+        if (Object.keys(errors).length > 0) return
+        annulAct.mutate(
+            { actId: act.id, body: toAnnulProceduralActBody(values) },
+            {
+                onSuccess: () => {
+                    toast('info', ACT_ANNULLED)
+                    setModal(null)
+                },
+                onError: (error) => {
+                    if (!isApiError(error)) throw error
+                    if (error.isValidation && error.details?.reason) {
+                        setModal((m) => (m?.kind === 'annulAct' ? { ...m, errors: { reason: error.details?.reason } } : m))
+                        return
+                    }
+                    toast('error', error.message)
+                    setModal(null)
+                    if (error.isNotFound) void refreshCaseAfterAct(queryClient, c.id)
+                },
+            },
+        )
     }
 
     return (
@@ -349,7 +526,8 @@ function CaseDetail({ case: c }: { case: Case }) {
                         declare={showCaseActions && showPrescription
                             ? {
                                   enabled: canDeclarePrescription,
-                                  disabledTitle: `Solo el abogado responsable (${formatPersonFullName(c.responsibleLawyer)}) declara la prescripción de sus calificaciones.`,
+                                  disabledTitle: `${actors.prescription} declara la prescripción de sus calificaciones.`,
+                                  disabledNoteId: caseActionsNoteId,
                                   onDeclare: openQualificationPrescription,
                               }
                             : undefined}
@@ -357,13 +535,18 @@ function CaseDetail({ case: c }: { case: Case }) {
                 }
                 actions={
                     <>
-                        <Button icon={<Icon name="plus" />} disabled={!isResponsible} onClick={goRegisterAct}>
+                        <Button
+                            icon={<Icon name="plus" />}
+                            disabled={!canAct}
+                            aria-describedby={headNote ? headNoteId : undefined}
+                            onClick={goRegisterAct}
+                        >
                             Registrar acto procesal
                         </Button>
-                        {!isResponsible && (
-                            <p className="vz-case-head__note">
-                                Solo el abogado responsable ({formatPersonFullName(c.responsibleLawyer)}) registra actos.
-                            </p>
+                        {/* Si sólo los actos están bloqueados, la nota va junto a
+                            su botón; si además lo están los de abajo, después de ellos. */}
+                        {headNote && canOperate && (
+                            <p className="vz-case-head__note" id={headNoteId}>{headNote}</p>
                         )}
                         {/* El responsable, el Administrador o la Secretaría (D-110). */}
                         <div className="vz-case-head__buttons">
@@ -372,6 +555,7 @@ function CaseDetail({ case: c }: { case: Case }) {
                                 size="sm"
                                 disabled={!canOperate}
                                 title={canOperate ? undefined : notResponsibleNote}
+                                aria-describedby={canOperate ? undefined : headNoteId}
                                 onClick={edit.open}
                             >
                                 Modificar causa
@@ -381,19 +565,46 @@ function CaseDetail({ case: c }: { case: Case }) {
                                 size="sm"
                                 disabled={!canOperate}
                                 title={canOperate ? undefined : notResponsibleNote}
+                                aria-describedby={canOperate ? undefined : headNoteId}
                                 onClick={openDelete}
                             >
                                 Dar de baja
                             </Button>
                         </div>
+                        {headNote && !canOperate && (
+                            <p className="vz-case-head__note" id={headNoteId}>{headNote}</p>
+                        )}
                     </>
                 }
             >
+                {/* Una causa huérfana (D-143): sigue vigente y sus plazos corren.
+                    Quien la opera le asigna abogado con "Asignar responsable",
+                    un diálogo con sólo ese campo (también puede desde
+                    "Modificar causa"). */}
+                {orphan && (
+                    <div className="vz-case-orphan" role="note">
+                        <p>
+                            <b>Esta causa no tiene abogado responsable</b>
+                            {c.orphanedAt && <> desde el {formatInstantDate(c.orphanedAt)}</>}. Sus plazos y su prescripción siguen corriendo.
+                        </p>
+                        {canOperate && (
+                            <Button variant="secondary" size="sm" onClick={openAssignResponsible}>
+                                Asignar responsable
+                            </Button>
+                        )}
+                    </div>
+                )}
                 <CasePrescriptionBar case={c} />
                 <div className="vz-case-actions">
                     <span className="vz-case-actions__label">Sobre la causa</span>
                     {showCaseActions && (
-                        <Button variant="secondary" size="sm" onClick={openInterruptive}>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={!canAct}
+                            aria-describedby={caseActionsNote ? caseActionsNoteId : undefined}
+                            onClick={openInterruptive}
+                        >
                             Registrar acto interruptivo
                         </Button>
                     )}
@@ -410,11 +621,15 @@ function CaseDetail({ case: c }: { case: Case }) {
                             disabled={!canDeclarePrescription}
                             title={canDeclarePrescription
                                 ? undefined
-                                : `Solo el abogado responsable (${formatPersonFullName(c.responsibleLawyer)}) marca prescripta la causa.`}
+                                : `${actors.prescription} marca prescripta la causa.`}
+                            aria-describedby={canDeclarePrescription ? undefined : caseActionsNoteId}
                             onClick={openPrescription}
                         >
                             Marcar toda la causa prescripta
                         </Button>
+                    )}
+                    {showCaseActions && caseActionsNote && (
+                        <p className="vz-case-actions__note" id={caseActionsNoteId}>{caseActionsNote}</p>
                     )}
                 </div>
 
@@ -424,15 +639,16 @@ function CaseDetail({ case: c }: { case: Case }) {
                 <CaseTimeline
                     entries={timeline.data}
                     loading={timeline.isPending}
-                    error={
-                        timeline.isError
-                            ? isApiError(timeline.error) ? timeline.error.message : 'Ocurrió un error inesperado.'
-                            : null
-                    }
-                    canRegisterAct={isResponsible}
+                    error={timeline.isError ? timeline.error : null}
+                    onRetry={() => void timeline.refetch()}
+                    retrying={timeline.isFetching}
+                    canRegisterAct={canAct}
                     onRegisterAct={goRegisterAct}
+                    registerNoteId={headNoteId}
                     canModifyActs={canModifyActs}
                     onModifyAct={modifyAct}
+                    onAnnulAct={openAnnulAct}
+                    modifyBlockedNote={modifyBlockedNote}
                 />
                 <div className="vz-case-detail__aside">
                     <ClientCard client={c.client} />
@@ -446,7 +662,7 @@ function CaseDetail({ case: c }: { case: Case }) {
                                 ? isApiError(createFolder.error) ? createFolder.error.message : 'Ocurrió un error inesperado.'
                                 : null
                         }
-                        onCreate={() => createFolder.mutate()}
+                        onCreate={requestFolder}
                     />
                     <CaseDocumentsCard
                         folderCreated={folderCreated}
@@ -508,6 +724,30 @@ function CaseDetail({ case: c }: { case: Case }) {
                     saving={deleteCase.isPending}
                     onChange={changeValue}
                     onConfirm={() => submitDelete(modal.values)}
+                    onCancel={() => setModal(null)}
+                />
+            )}
+            {modal?.kind === 'annulAct' && (
+                <AnnulProceduralActModal
+                    actLabel={`${modal.act.resultingState.name} · ${formatDate(modal.act.actDate)}`}
+                    values={modal.values}
+                    errors={modal.errors}
+                    saving={annulAct.isPending}
+                    onChange={changeValue}
+                    onConfirm={() => submitAnnulAct(modal.act, modal.values)}
+                    onCancel={() => setModal(null)}
+                />
+            )}
+            {modal?.kind === 'assignResponsible' && (
+                <AssignResponsibleModal
+                    caption={c.caption}
+                    values={modal.values}
+                    errors={modal.errors}
+                    lawyerOptions={buildLawyerOptions(lawyersQuery.data?.data ?? [], lawyer?.id ?? null)}
+                    lawyersFailed={lawyersQuery.isError}
+                    saving={updateCase.isPending}
+                    onChange={changeValue}
+                    onConfirm={() => submitAssignResponsible(modal.values)}
                     onCancel={() => setModal(null)}
                 />
             )}

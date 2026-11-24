@@ -25,7 +25,29 @@ export interface ClientRepository {
    * match is on the type and the number together (D-108): a DNI and a
    * passport with the same number are different documents.
    */
-  existsActiveByDocument(document: ClientDocument): Promise<boolean>;
+  /**
+   * Whether a **current** client holds that document (D-108). `exceptClientId`
+   * leaves one client out: a client sending its own document is not a
+   * conflict (CA-10.7).
+   */
+  existsActiveByDocument(document: ClientDocument, exceptClientId?: number): Promise<boolean>;
+
+  /**
+   * Saves what `Client.update` changed (HU10). Meant to run inside the use
+   * case's transaction, together with the audit record and the captions.
+   * @throws {ClientDniAlreadyExistsError} if a current client took the document
+   *   between the check and this write (the partial unique index wins the race).
+   */
+  update(client: Client): Promise<void>;
+
+  /**
+   * Saves that the client was given de baja (HU11): `active` in `false` and
+   * who, when and why, in one write. Only a client still in force is written,
+   * so two simultaneous bajas cannot both win (CA-11.9). Meant to run inside
+   * the use case's transaction, together with the audit record.
+   * @returns `false` if the client was already given de baja (nothing written).
+   */
+  saveDeactivation(client: Client): Promise<boolean>;
 
   /** Inserts a freshly created client. */
   create(client: Client): Promise<void>;

@@ -1,6 +1,6 @@
 import { Controller, Get, Param, Query, StreamableFile } from '@nestjs/common';
 import { AuthenticatedUser } from '@shared/domain/authenticated-user';
-import { contentDisposition } from '@shared/infrastructure/http/content-disposition';
+import { ContentDisposition } from '@shared/infrastructure/http/content-disposition';
 import { CurrentUser } from '@shared/infrastructure/http/current-user.decorator';
 import { DownloadCaseDocument } from '../../../core/application/use-cases/case/download-case-document.use-case';
 import { ListCaseDocuments } from '../../../core/application/use-cases/case/list-case-documents.use-case';
@@ -49,7 +49,7 @@ export class CaseDocumentsController {
     return new StreamableFile(file.content, {
       type: file.mimeType,
       length: file.content.length,
-      disposition: contentDisposition(disposition, file.fileName),
+      disposition: ContentDisposition.of(disposition, file.fileName).toString(),
     });
   }
 

@@ -7,6 +7,7 @@ import { CaseDetailPage } from '@/features/cases/pages/CaseDetailPage'
 import { RegisterProceduralActPage } from '@/features/proceedings/pages/RegisterProceduralActPage'
 import { renderWithProviders } from '../../setup/render'
 import { usePrototypeToday } from '../../setup/clock'
+import { orphanCase } from '../../setup/orphan'
 
 /**
  * Las causas semilla que usa: la 1 (penal, GÓMEZ) y la 9 (archivada), de
@@ -57,7 +58,7 @@ describe('RegisterProceduralActPage', () => {
         await user.click(screen.getByRole('button', { name: 'Registrar acto' }))
 
         expect(await screen.findByText('Detalle de la causa')).toBeInTheDocument()
-        expect(screen.getByRole('alert')).toHaveTextContent(
+        expect(screen.getByRole('status')).toHaveTextContent(
             'Acto registrado. La causa pasó a Cédula de notificación · vencimiento el 18/09/2026.',
         )
     })
@@ -82,7 +83,7 @@ describe('RegisterProceduralActPage', () => {
         await user.click(screen.getByRole('button', { name: 'Registrar acto' }))
 
         expect(await screen.findByText('Detalle de la causa')).toBeInTheDocument()
-        expect(screen.getByRole('alert')).toHaveTextContent('vencimiento el 25/09/2026')
+        expect(screen.getByRole('status')).toHaveTextContent('vencimiento el 25/09/2026')
     })
 
     it('un estado escrito a mano se registra sin plazo de tabla', async () => {
@@ -90,13 +91,13 @@ describe('RegisterProceduralActPage', () => {
 
         await user.type(await screen.findByRole('combobox'), 'Pedido de informes al Registro')
 
-        expect(screen.getByText(/Estado escrito a mano: queda guardado sólo en esta causa/)).toBeInTheDocument()
+        expect(screen.getByText(/Estado escrito a mano: queda guardado solo en esta causa/)).toBeInTheDocument()
         expect(screen.getByText('No tiene: estado escrito a mano')).toBeInTheDocument()
 
         await user.click(screen.getByRole('button', { name: 'Registrar acto' }))
 
         expect(await screen.findByText('Detalle de la causa')).toBeInTheDocument()
-        expect(screen.getByRole('alert')).toHaveTextContent('Acto registrado. La causa pasó a Pedido de informes al Registro.')
+        expect(screen.getByRole('status')).toHaveTextContent('Acto registrado. La causa pasó a Pedido de informes al Registro.')
     })
 
     it('enviado sin estado, marca el campo y no registra', async () => {
@@ -155,12 +156,31 @@ describe('RegisterProceduralActPage', () => {
         expect(screen.queryByText('Detalle de la causa')).not.toBeInTheDocument()
     })
 
+    /* D-143: en una causa huérfana los actos son del Administrador, aunque no
+       tenga ficha de abogado. Ningún abogado, ni el que la llevaba. */
+    it('en una causa huérfana, el Administrador ve el formulario', async () => {
+        orphanCase(1)
+        renderPage(1, 'supervision')
+
+        expect(await screen.findByRole('combobox')).toBeInTheDocument()
+        expect(screen.queryByText(/^Solo (el|la) .* registra actos procesales/)).not.toBeInTheDocument()
+    })
+
+    it('en una causa huérfana, ni el abogado que la llevaba registra actos', async () => {
+        orphanCase(1)
+        renderPage(1, 'mrios')
+
+        expect(await screen.findByText('Solo el Administrador registra actos procesales')).toBeInTheDocument()
+        expect(screen.getByText('Esta causa no tiene abogado responsable: sus actos los registra el Administrador.')).toBeInTheDocument()
+        expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    })
+
     it.each([
         ['otro abogado', 'iperalta'],
     ])('a %s le avisa quién es el responsable, sin formulario', async (_, username) => {
         const { user } = renderPage(1, username)
 
-        expect(await screen.findByText('Sólo el abogado responsable registra actos procesales')).toBeInTheDocument()
+        expect(await screen.findByText('Solo el abogado responsable registra actos procesales')).toBeInTheDocument()
         expect(screen.getByText(/^El responsable de esta causa es .*Malena Ríos\.$/)).toBeInTheDocument()
         expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
 

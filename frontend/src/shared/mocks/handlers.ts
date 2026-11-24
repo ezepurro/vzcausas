@@ -71,6 +71,7 @@ import {
     type CaseFilePart,
     type GeneratedCaseFile,
     type TimelineEntry,
+    type ResponsibleLawyerChange,
     type DashboardCaseToAdvance,
     type DashboardDeadline,
     type DashboardPrescriptionAlert,
@@ -83,6 +84,8 @@ import {
     type Jurisdiction,
     type Lawyer,
     type LawyerDashboard,
+    type MonthlyReport,
+    PRESCRIPTION_BANDS,
     type ProceduralRole,
     type Role,
     permissionsFor,
@@ -130,6 +133,7 @@ import {
     type StoredCase,
     type StoredCaseQualification,
     type StoredFolder,
+    type StoredResponsibleChange,
 } from './db';
 import {
     EXPIRES_IN,
@@ -269,6 +273,18 @@ function requireRole(request: MockRequest, role: Role): AuthResult {
  */
 function isResponsibleLawyer(user: StoredUser, stored: StoredCase): boolean {
     return user.lawyerId !== null && user.lawyerId === stored.responsibleLawyerId;
+}
+
+/**
+ * Quien registra, modifica y anula los actos de la causa, procesales e
+ * interruptivos, y previsualiza su vencimiento: el abogado responsable (D-30)
+ * o, en una causa huérfana, un `ADMINISTRATOR` (V6 §4, "Causa huérfana",
+ * D-143). Ningún abogado opera los actos de una huérfana.
+ */
+function canActOnCase(user: StoredUser, stored: StoredCase): boolean {
+    return stored.responsibleLawyerId === null
+        ? user.roles.includes('ADMINISTRATOR')
+        : isResponsibleLawyer(user, stored);
 }
 
 /**
@@ -1046,13 +1062,94 @@ const deleteLawyer: Handler = ({ request, params }) => {
     const lawyer = db.lawyers.find((l) => l.id === lawyerId && l.active);
     if (!lawyer) return fail(404, ERRORS.lawyerNotFound);
 
-    /* "El abogado posee causas o un usuario vinculado" (§5.3). Las causas se
-       cuentan de la base, activas o no: la causa lo sigue nombrando como
-       responsable y no hay todavía a quién reasignarla (C-17). */
-    const linked = db.users.some((u) => u.active && u.lawyerId === lawyerId);
-    const hasCases = db.cases.some((c) => c.active && c.responsibleLawyerId === lawyerId);
-    if (linked || hasCases) {
+    /* V6 §3.3 (D-123): el reparto de sus causas activas va en la misma baja.
+       Orden de las reglas (L1741-1748): 404 → 400 del cuerpo → 409 si falta
+       alguna causa activa. Las terminales no se reparten: quedan como su
+       historial (L1750). */
+    const activeIds = new Set(
+        db.cases.filter((c) => isActiveCase(c) && c.responsibleLawyerId === lawyerId).map((c) => c.id),
+    );
+
+    const body = asObject(request.body);
+    const raw = body.reassignments;
+    if (raw !== undefined && raw !== null && !Array.isArray(raw)) {
+        return validationError({ reassignments: 'Debe ser una lista.' });
+    }
+    const entries = Array.isArray(raw) ? raw : [];
+
+    /* El detalle es una sola frase en `details.reassignments` (L1791-1795). */
+    /* D-143: cada entrada lleva `responsibleLawyerId` o `unassigned: true`
+       (la causa queda huérfana), nunca las dos ni ninguna. */
+    const seen = new Set<number>();
+    const reassignments: Array<{ caseId: number; responsibleLawyerId: number | null }> = [];
+    for (const entry of entries) {
+        const item = asObject(entry);
+        const caseId = item.caseId;
+        const targetId = item.responsibleLawyerId;
+        const hasTarget = targetId !== undefined && targetId !== null;
+        const hasUnassigned = item.unassigned !== undefined && item.unassigned !== null;
+        if (!Number.isInteger(caseId)) {
+            return validationError({ reassignments: 'Cada entrada lleva un caseId entero.' });
+        }
+        if (hasTarget === hasUnassigned) {
+            return validationError({ reassignments: 'Cada entrada lleva responsibleLawyerId o unassigned, no las dos ni ninguna.' });
+        }
+        if (hasUnassigned && item.unassigned !== true) {
+            return validationError({ reassignments: 'unassigned solo puede ser true.' });
+        }
+        if (hasTarget && !Number.isInteger(targetId)) {
+            return validationError({ reassignments: 'responsibleLawyerId debe ser un entero.' });
+        }
+        const c = caseId as number;
+        if (!activeIds.has(c)) {
+            return validationError({ reassignments: `La causa ${c} no es una causa activa de este abogado.` });
+        }
+        if (seen.has(c)) {
+            return validationError({ reassignments: `La causa ${c} figura más de una vez.` });
+        }
+        if (hasTarget) {
+            const t = targetId as number;
+            if (t === lawyerId) {
+                return validationError({ reassignments: 'El abogado de destino no puede ser el que se da de baja.' });
+            }
+            if (!db.lawyers.some((l) => l.id === t && l.active)) {
+                return validationError({ reassignments: `No existe un abogado vigente con el identificador ${t}.` });
+            }
+        }
+        seen.add(c);
+        reassignments.push({ caseId: c, responsibleLawyerId: hasTarget ? (targetId as number) : null });
+    }
+
+    // Una causa activa sin repartir: no cambia nada y el cliente rearma el reparto (L1918).
+    if ([...activeIds].some((id) => !seen.has(id))) {
         return fail(409, ERRORS.lawyerHasDependencies);
+    }
+
+    /* Todo junto, como la transacción del backend. Cada reasignación es un
+       cambio de responsable como el de `PATCH /cases` (CA-15.8): la carpeta
+       pasa a `/{nuevo abogado}/{fuero}/` (CA-15.11). La que queda sin
+       asignar pasa a ser huérfana (D-143), con su carpeta en `Sin asignar`. */
+    const now = nowIso();
+    for (const r of reassignments) {
+        const stored = db.cases.find((c) => c.id === r.caseId);
+        if (!stored) continue;
+        recordResponsibleChange(stored.id, stored.responsibleLawyerId, r.responsibleLawyerId, 'LAWYER_REMOVAL', auth.user.id, now);
+        stored.responsibleLawyerId = r.responsibleLawyerId;
+        stored.orphanedAt = r.responsibleLawyerId === null ? now : null;
+        if (stored.folder && (stored.folder.status !== 'CREATED' || !db.failures.documentStorage)) {
+            stored.folder.path = expectedFolderPath(stored);
+        }
+    }
+
+    /* El usuario vinculado no bloquea (D-133): pierde la ficha y el perfil
+       Abogado; si era el único, se da de baja y se cierran sus sesiones. */
+    for (const user of db.users.filter((u) => u.active && u.lawyerId === lawyerId)) {
+        user.lawyerId = null;
+        user.roles = user.roles.filter((role) => role !== 'LAWYER');
+        if (user.roles.length === 0) {
+            user.active = false;
+            revokeUserSessions(user.id);
+        }
     }
 
     lawyer.active = false;
@@ -1626,6 +1723,159 @@ const getClient: Handler = ({ request, params }) => {
     return ok(itemBody(toClient(client)));
 };
 
+/** Lo que se puede mandar en el `PATCH /clients/{clientId}` (V6 §3.6). */
+const CLIENT_PATCH_FIELDS = ['lastName', 'firstName', 'documentType', 'documentNumber', 'address', 'phone', 'email'] as const;
+
+/** `GÓMEZ, Ariel Fernando`: como el cliente propone la carátula al registrar la causa (§3.7). */
+function captionPrefix(client: Pick<StoredClient, 'lastName' | 'firstName'>): string {
+    return `${client.lastName.toLocaleUpperCase('es')}, ${client.firstName}`;
+}
+
+/**
+ * Modifica un cliente (HU10, V6 §3.6). Lo hace cualquier perfil. Todo es
+ * opcional, pero tiene que viajar al menos un campo. El documento se puede
+ * cambiar (D-121) y se valida contra el tipo que resulta; `clientSince` no se
+ * modifica (`400`); dirección y teléfono no se vacían (D-109).
+ *
+ * Si cambia el nombre, reemplaza el comienzo `APELLIDO, Nombres` de la
+ * carátula de cada causa vigente del cliente, en cualquier estado (D-130):
+ * una carátula escrita de otra forma, o que con el nombre nuevo pasaría de 255
+ * caracteres, no se toca. La carpeta de cada causa que cambió se renombra; si
+ * Drive no responde, el cliente se guarda igual.
+ */
+const updateClient: Handler = ({ request, params }) => {
+    const auth = requireUser(request);
+    if (!auth.ok) return auth.response;
+
+    const clientId = readRouteId(params, 'clientId');
+    if (clientId === undefined) return fail(400, ERRORS.invalidClientId);
+
+    // Como `PATCH /cases/{caseId}`: primero el 404, después el cuerpo.
+    const client = db.clients.find((c) => c.id === clientId && c.active);
+    if (!client) return fail(404, ERRORS.clientNotFound);
+
+    const body = asObject(request.body);
+    const keys = Object.keys(body);
+    if (keys.length === 0) return validationError({ body: 'Debe enviarse al menos un campo para modificar.' });
+
+    const details: Record<string, string> = {};
+    for (const key of keys) {
+        if (key === 'clientSince') details.clientSince = 'La fecha de alta del cliente no se puede modificar.';
+        else if (!(CLIENT_PATCH_FIELDS as readonly string[]).includes(key)) details[key] = 'No es un dato modificable del cliente.';
+    }
+
+    /* Obligatorios: se pueden omitir, pero un `null` o un texto vacío es un
+       `400` (CA-10.4, D-109). */
+    const readRequired = (field: 'lastName' | 'firstName' | 'address' | 'phone', max: number, empty: string) => {
+        if (!keys.includes(field)) return undefined;
+        const value = body[field];
+        if (value !== null && value !== undefined && typeof value !== 'string') {
+            details[field] = 'Debe ser un texto.';
+            return undefined;
+        }
+        const text = asText(value);
+        if (text === '') details[field] = empty;
+        else if (text.length > max) details[field] = `Puede tener hasta ${max} caracteres.`;
+        return text;
+    };
+    const lastName = readRequired('lastName', CLIENT_NAME_MAX, 'El apellido es obligatorio.');
+    const firstName = readRequired('firstName', CLIENT_NAME_MAX, 'Los nombres son obligatorios.');
+    const address = readRequired('address', CLIENT_ADDRESS_MAX, 'La dirección es obligatoria.');
+    const phone = readRequired('phone', CLIENT_PHONE_MAX, 'El teléfono es obligatorio.');
+
+    // `null` (o vacío) lo borra.
+    const hasEmail = keys.includes('email');
+    const email = optionalText(body.email);
+    if (hasEmail && email !== null && !RE_EMAIL.test(email)) {
+        details.email = 'El formato del correo electrónico no es válido.';
+    }
+
+    /* El número se valida contra el tipo que resulta del cambio: si viaja
+       sólo el tipo, el número que ya tenía tiene que respetarlo (CA-10.3). */
+    const hasType = keys.includes('documentType');
+    const hasNumber = keys.includes('documentNumber');
+    if (hasType && !isDocumentType(body.documentType)) {
+        details.documentType = 'El tipo de documento no es válido.';
+    }
+    const documentType: DocumentType = hasType && isDocumentType(body.documentType) ? body.documentType : client.documentType;
+    const documentNumber = hasNumber ? asText(body.documentNumber) : client.documentNumber;
+    if ((hasType || hasNumber) && !details.documentType) {
+        if (documentType === 'DNI' && !RE_DNI.test(documentNumber)) {
+            details.documentNumber = 'Debe contener 7 u 8 dígitos, sin puntos.';
+        } else if (documentType === 'PASSPORT' && !RE_PASSPORT.test(documentNumber)) {
+            details.documentNumber = 'Debe contener de 6 a 20 letras y números, sin espacios.';
+        }
+    }
+    if (Object.keys(details).length > 0) return validationError(details);
+
+    // Su propio documento no es un conflicto (CA-10.7).
+    const documentChanges = documentType !== client.documentType || documentNumber !== client.documentNumber;
+    if (documentChanges && documentTaken(documentType, documentNumber)) return fail(409, ERRORS.clientDniTaken);
+
+    const before = captionPrefix(client);
+    if (lastName !== undefined) client.lastName = lastName;
+    if (firstName !== undefined) client.firstName = firstName;
+    if (address !== undefined) client.address = address;
+    if (phone !== undefined) client.phone = phone;
+    if (hasEmail) client.email = email;
+    client.documentType = documentType;
+    client.documentNumber = documentNumber;
+
+    const after = captionPrefix(client);
+    if (after !== before) {
+        for (const c of db.cases) {
+            // Las dadas de baja no se tocan; las terminales, sí (CA-10.9).
+            if (!c.active || c.clientId !== client.id) continue;
+            if (!c.caption.toLocaleLowerCase('es').startsWith(before.toLocaleLowerCase('es'))) continue;
+            const caption = after + c.caption.slice(before.length);
+            if (caption.length > CAPTION_MAX) continue;
+            c.caption = caption;
+            // Como al cambiar la carátula con `PATCH /cases/{caseId}` (CA-10.10).
+            if (c.folder && (c.folder.status !== 'CREATED' || !db.failures.documentStorage)) {
+                c.folder.path = expectedFolderPath(c);
+            }
+        }
+    }
+
+    return ok(itemBody(toClient(client)));
+};
+
+const CLIENT_REASON_MAX = 500;
+
+/**
+ * Da de baja un cliente (HU11, V6 §3.6). Es lógica: queda en la base, pero
+ * para el cliente HTTP deja de existir. No procede si tiene causas activas
+ * (`409 CLIENT_HAS_ACTIVE_CASES`, D-122): las terminales y las dadas de baja
+ * no la impiden. Libera su documento. Motivo opcional, hasta 500 caracteres.
+ */
+const deleteClient: Handler = ({ request, params }) => {
+    const auth = requireUser(request);
+    if (!auth.ok) return auth.response;
+
+    const clientId = readRouteId(params, 'clientId');
+    if (clientId === undefined) return fail(400, ERRORS.invalidClientId);
+
+    const body = asObject(request.body);
+    if (body.reason !== undefined && body.reason !== null && typeof body.reason !== 'string') {
+        return validationError({ reason: 'Debe ser un texto.' });
+    }
+    const reason = optionalText(body.reason);
+    if (reason !== null && reason.length > CLIENT_REASON_MAX) {
+        return validationError({ reason: `Debe tener hasta ${CLIENT_REASON_MAX} caracteres.` });
+    }
+
+    const client = db.clients.find((c) => c.id === clientId && c.active);
+    if (!client) return fail(404, ERRORS.clientNotFound);
+
+    if (db.cases.some((c) => c.clientId === clientId && isActiveCase(c))) {
+        return fail(409, ERRORS.clientHasActiveCases);
+    }
+
+    client.active = false;
+    client.deactivation = { reason, byId: auth.user.id, at: nowIso() };
+    return NO_CONTENT;
+};
+
 /* ------------------------------------------------------------------ */
 /* /cases                                                              */
 /* ------------------------------------------------------------------ */
@@ -1836,6 +2086,8 @@ const createCase: Handler = ({ request }) => {
         courtFeePaid: courtFeePaid as boolean,
         clientId: clientId as number,
         responsibleLawyerId: lawyerId as number,
+        // `POST /cases` siempre exige un abogado: una causa nace con responsable (D-143).
+        orphanedAt: null,
         qualifications,
         startDate,
         folder: null,
@@ -2011,6 +2263,13 @@ const listCases: Handler = ({ request }) => {
     if (!openDeadline.ok) details.openDeadline = MSG_NOT_BOOLEAN;
     const withoutActs = readQueryBoolean(query, 'withoutProceduralActs');
     if (!withoutActs.ok) details.withoutProceduralActs = MSG_NOT_BOOLEAN;
+    /* Sólo las huérfanas (D-143). Excluyente con `responsibleLawyerId`. */
+    const unassigned = readQueryBoolean(query, 'unassigned');
+    if (!unassigned.ok) details.unassigned = MSG_NOT_BOOLEAN;
+    const onlyUnassigned = unassigned.ok && unassigned.value === true;
+    if (onlyUnassigned && lawyerId.ok && lawyerId.value !== undefined) {
+        details.unassigned = 'No puede combinarse con responsibleLawyerId.';
+    }
 
     const customState = asText(query.get('customState'));
 
@@ -2037,6 +2296,7 @@ const listCases: Handler = ({ request }) => {
         // Un abogado, un cliente o un estado inexistente no es un error:
         // devuelve una colección vacía.
         .filter((c) => (lawyerId.ok && lawyerId.value !== undefined ? c.responsibleLawyerId === lawyerId.value : true))
+        .filter((c) => (onlyUnassigned ? c.responsibleLawyerId === null : true))
         .filter((c) => (clientId.ok && clientId.value !== undefined ? c.clientId === clientId.value : true))
         .filter((c) => {
             const latest = latestActOf(c.id);
@@ -2190,8 +2450,9 @@ const createProceduralAct: Handler = ({ request, params }) => {
     const stored = db.cases.find((c) => c.id === caseId && c.active);
     if (!stored) return fail(404, ERRORS.caseNotFound);
 
-    // Sólo el abogado responsable de la causa registra sus actos (V3 D-30).
-    if (!isResponsibleLawyer(auth.user, stored)) return fail(403, ERRORS.forbiddenNotResponsible);
+    // Sólo el abogado responsable de la causa registra sus actos (V3 D-30), o
+    // el Administrador en una huérfana (D-143).
+    if (!canActOnCase(auth.user, stored)) return fail(403, ERRORS.forbiddenNotResponsible);
 
     const body = asObject(request.body);
     const details: Record<string, string> = {};
@@ -2283,6 +2544,8 @@ const createProceduralAct: Handler = ({ request, params }) => {
         registeredAt: nowIso(),
         lastModifiedById: null,
         lastModifiedAt: null,
+        active: true,
+        annulment: null,
     };
     db.nextProceduralActId += 1;
     db.proceduralActs.push(act);
@@ -2312,8 +2575,9 @@ const previewDeadline: Handler = ({ request, params }) => {
     const stored = db.cases.find((c) => c.id === caseId && c.active);
     if (!stored) return fail(404, ERRORS.caseNotFound);
 
-    // Igual que el registro al que sirve: sólo el abogado responsable (D-30).
-    if (!isResponsibleLawyer(auth.user, stored)) return fail(403, ERRORS.forbiddenNotResponsible);
+    // Igual que el registro al que sirve: sólo el abogado responsable (D-30),
+    // o el Administrador en una huérfana (D-143).
+    if (!canActOnCase(auth.user, stored)) return fail(403, ERRORS.forbiddenNotResponsible);
 
     const { query } = request;
     const details: Record<string, string> = {};
@@ -2577,7 +2841,7 @@ const createInterruptiveAct: Handler = ({ request, params }) => {
 
     const stored = db.cases.find((c) => c.id === caseId && c.active);
     if (!stored) return fail(404, ERRORS.caseNotFound);
-    if (!isResponsibleLawyer(auth.user, stored)) {
+    if (!canActOnCase(auth.user, stored)) {
         return fail(403, ERRORS.forbiddenNotResponsibleInterruptive);
     }
 
@@ -2641,6 +2905,44 @@ const listInterruptiveActs: Handler = ({ request, params }) => {
 /* ------------------------------------------------------------------ */
 
 /** Del más reciente al más antiguo por fecha; a igual fecha, el último registrado. */
+/**
+ * Deja asentado un cambio de responsable (D-147), sólo si cambia de verdad:
+ * mandar el mismo abogado no deja entrada.
+ */
+function recordResponsibleChange(
+    caseId: number,
+    previousLawyerId: number | null,
+    newLawyerId: number | null,
+    origin: StoredResponsibleChange['origin'],
+    changedById: number,
+    changedAt: string,
+): void {
+    if (previousLawyerId === newLawyerId) return;
+    const id = Math.max(0, ...db.responsibleChanges.map((r) => r.id)) + 1;
+    db.responsibleChanges.push({ id, caseId, previousLawyerId, newLawyerId, origin, changedById, changedAt });
+}
+
+/** El abogado como es hoy, aunque esté dado de baja: es parte de la historia de la causa. */
+function lawyerRefById(id: number | null) {
+    if (id === null) return null;
+    const lawyer = db.lawyers.find((l) => l.id === id);
+    return { id, lastName: lawyer?.lastName ?? '', firstName: lawyer?.firstName ?? '' };
+}
+
+/** El cambio tal como lo devuelve la línea de vida (D-147). `kind` sale de los dos abogados. */
+function toResponsibleLawyerChange(stored: StoredResponsibleChange): ResponsibleLawyerChange {
+    return {
+        id: stored.id,
+        caseId: stored.caseId,
+        kind: stored.newLawyerId === null ? 'ORPHANED' : stored.previousLawyerId === null ? 'ASSIGNED_FROM_ORPHAN' : 'REASSIGNED',
+        previousLawyer: lawyerRefById(stored.previousLawyerId),
+        newLawyer: lawyerRefById(stored.newLawyerId),
+        origin: stored.origin,
+        changedBy: userRef(stored.changedById),
+        changedAt: stored.changedAt,
+    };
+}
+
 function byDateDesc(a: { date: string; registeredAt: string }, b: { date: string; registeredAt: string }): number {
     return b.date.localeCompare(a.date) || b.registeredAt.localeCompare(a.registeredAt);
 }
@@ -2679,7 +2981,8 @@ const getProceduralAct: Handler = ({ request, params }) => {
     const stored = db.cases.find((c) => c.id === caseId && c.active);
     if (!stored) return fail(404, ERRORS.caseNotFound);
 
-    const act = db.proceduralActs.find((a) => a.id === actId && a.caseId === stored.id);
+    // Uno anulado es `404`, como uno inexistente (D-124).
+    const act = db.proceduralActs.find((a) => a.id === actId && a.caseId === stored.id && a.active);
     if (!act) return fail(404, ERRORS.proceduralActNotFound);
     return ok(itemBody(toProceduralAct(act)));
 };
@@ -2742,6 +3045,16 @@ const getCaseTimeline: Handler = ({ request, params }) => {
                   registeredAt: c.prescriptionDeclaration.registeredAt,
               }]
             : []),
+        // D-147: los cambios de responsable, en todos los fueros.
+        ...db.responsibleChanges
+            .filter((r) => r.caseId === stored.id)
+            .map((r) => ({
+                type: 'RESPONSIBLE_LAWYER_CHANGE' as const,
+                // `changedAt` ya viene con el huso de Córdoba.
+                date: r.changedAt.slice(0, 10),
+                responsibleLawyerChange: toResponsibleLawyerChange(r),
+                registeredAt: r.changedAt,
+            })),
     ];
 
     const data: TimelineEntry[] = entries.sort(byDateDesc).map((entry) => {
@@ -2759,9 +3072,15 @@ const getCaseTimeline: Handler = ({ request, params }) => {
 const TEMPLATE_NAME_MAX = 150;
 const DOCX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-/** El nombre de un modelo es único, sin distinguir mayúsculas (V4 D-71). */
-function templateNameTaken(name: string): boolean {
-    return db.documentTemplates.some((t) => t.name.toLowerCase() === name.toLowerCase());
+/**
+ * El nombre de un modelo es único, sin distinguir mayúsculas (V4 D-71), pero
+ * sólo entre los vigentes: el de uno dado de baja queda libre (V6 D-139,
+ * CA-37.5). Al modificar, el propio no es conflicto (CA-36.3).
+ */
+function templateNameTaken(name: string, exceptId?: number): boolean {
+    return db.documentTemplates.some(
+        (t) => t.active && t.id !== exceptId && t.name.toLowerCase() === name.toLowerCase(),
+    );
 }
 
 /** El modelo vigente con ese id, o `undefined`: uno dado de baja no existe (CA-35.7). */
@@ -2865,6 +3184,99 @@ const getDocumentTemplate: Handler = ({ request, params }) => {
 };
 
 /**
+ * Modifica un modelo formal (HU36, V6 §3.10), en `multipart/form-data`. Todo
+ * es opcional, pero tiene que viajar al menos un campo. Los fueros, si
+ * viajan, reemplazan la lista entera (D-125). Un archivo nuevo reemplaza al
+ * anterior y mueve la última versión al momento y al usuario del reemplazo.
+ *
+ * Guardar el archivo nuevo o copiarlo a un fuero que se suma es parte de la
+ * operación (CA-36.8): con Drive caído no cambia nada y responde `502`. Si
+ * sólo cambian el nombre, los fueros que se quitan o `copyToNewCases`, Drive
+ * no interviene (lo que va a la `Papelera` lo mueve después el proceso
+ * diario si falla).
+ */
+const updateDocumentTemplate: Handler = ({ request, params }) => {
+    const auth = requireAdministratorOrLawyer(request);
+    if (!auth.ok) return auth.response;
+
+    const id = readRouteId(params, 'templateId');
+    if (id === undefined) return fail(400, ERRORS.invalidDocumentTemplateId);
+
+    const template = findTemplate(id);
+    if (!template) return fail(404, ERRORS.documentTemplateNotFound);
+
+    const file = formFile(request);
+    if (file && file.size > MAX_FILE_BYTES) return fail(413, ERRORS.fileTooLarge);
+
+    const fields = request.form?.fields ?? {};
+    const hasName = fields.name !== undefined;
+    const hasJurisdictions = fields.jurisdictions !== undefined;
+    const hasCopy = fields.copyToNewCases !== undefined;
+    if (!hasName && !hasJurisdictions && !hasCopy && !file) {
+        return validationError({ body: 'Debe enviarse al menos un campo para modificar.' });
+    }
+
+    const details: Record<string, string> = {};
+
+    const name = formText(request, 'name');
+    if (hasName) {
+        if (name === '') details.name = 'El nombre del modelo es obligatorio.';
+        else if (name.length > TEMPLATE_NAME_MAX) details.name = `Puede tener hasta ${TEMPLATE_NAME_MAX} caracteres.`;
+    }
+
+    const jurisdictions = (fields.jurisdictions ?? []).map((j) => j.trim()).filter(Boolean);
+    if (hasJurisdictions) {
+        if (jurisdictions.length === 0) details.jurisdictions = 'Elegí al menos un fuero.';
+        else if (!jurisdictions.every(isJurisdiction)) details.jurisdictions = 'No existe un fuero procesal con ese nombre.';
+        else if (new Set(jurisdictions).size !== jurisdictions.length) details.jurisdictions = 'No puede repetirse un fuero.';
+    }
+
+    const copyRaw = formText(request, 'copyToNewCases');
+    if (hasCopy && copyRaw !== 'true' && copyRaw !== 'false') details.copyToNewCases = MSG_NOT_BOOLEAN;
+
+    if (file && !/\.docx$/i.test(file.name)) details.file = MSG_NOT_DOCX;
+
+    if (Object.keys(details).length > 0) return validationError(details);
+
+    if (hasName && templateNameTaken(name, template.id)) return fail(409, ERRORS.documentTemplateNameTaken);
+
+    const added = hasJurisdictions && jurisdictions.some((j) => !template.jurisdictions.includes(j as Jurisdiction));
+    if ((file || added) && db.failures.documentStorage) return fail(502, ERRORS.documentStorageUnavailable);
+
+    if (hasName) template.name = name;
+    if (hasJurisdictions) template.jurisdictions = jurisdictions as Jurisdiction[];
+    if (hasCopy) template.copyToNewCases = copyRaw === 'true';
+    if (file) {
+        template.fileName = file.name;
+        // La última versión es el reemplazo (V6 §3.10); cambiar lo demás no la mueve.
+        template.lastVersionAt = nowIso();
+        template.lastVersionById = auth.user.id;
+    }
+
+    return ok(itemBody(toDocumentTemplate(template)));
+};
+
+/**
+ * Da de baja un modelo formal (HU37, V6 §3.10). Es lógica y sin vuelta atrás
+ * (D-126): no se lista, su consulta y su descarga responden `404`, deja de
+ * copiarse a las causas nuevas y su nombre queda libre (D-139). Su archivo va
+ * a la `Papelera`; si Drive no responde la baja no falla (D-131). Sin cuerpo.
+ */
+const deleteDocumentTemplate: Handler = ({ request, params }) => {
+    const auth = requireAdministratorOrLawyer(request);
+    if (!auth.ok) return auth.response;
+
+    const id = readRouteId(params, 'templateId');
+    if (id === undefined) return fail(400, ERRORS.invalidDocumentTemplateId);
+
+    const template = findTemplate(id);
+    if (!template) return fail(404, ERRORS.documentTemplateNotFound);
+
+    template.active = false;
+    return NO_CONTENT;
+};
+
+/**
  * El `.docx` del modelo (CA-35.6). Es la única respuesta exitosa que no es
  * JSON; el contenido es un texto de relleno, que alcanza para que el cliente
  * reciba un archivo con su nombre y su tipo.
@@ -2899,16 +3311,28 @@ const downloadDocumentTemplate: Handler = ({ request, params }) => {
 /** Días hábiles que cuentan como "próximos" (V4 D-66, CA-41.2). */
 const DUE_SOON_BUSINESS_DAYS = 5;
 
-/** Las causas activas del alcance del tablero, ya serializadas (CA-41.6). */
+/**
+ * Las causas activas del alcance del tablero, ya serializadas (CA-41.6). Las
+ * huérfanas no entran en ningún tablero: cómo cuentan está abierto (C-49), y
+ * hoy el backend no las cuenta.
+ */
 function activeCasesWhere(predicate: (stored: StoredCase) => boolean): Case[] {
-    return db.cases.filter(isActiveCase).filter(predicate).map(toCase);
+    return db.cases
+        .filter(isActiveCase)
+        .filter((c) => c.responsibleLawyerId !== null)
+        .filter(predicate)
+        .map(toCase);
 }
 
-const lawyerRef = (c: Case) => ({
+/** El responsable como referencia. `null` en una causa huérfana (D-145): sólo en el reporte. */
+const lawyerRef = (c: Case) => c.responsibleLawyer && ({
     id: c.responsibleLawyer.id,
     lastName: c.responsibleLawyer.lastName,
     firstName: c.responsibleLawyer.firstName,
 });
+
+/** Lo mismo, en un tablero, que nunca tiene huérfanas (`activeCasesWhere`). */
+const dashboardLawyerRef = (c: Case) => lawyerRef(c) as NonNullable<ReturnType<typeof lawyerRef>>;
 
 /**
  * El vencimiento abierto de la causa en un tablero: el del acto procesal del
@@ -2958,7 +3382,7 @@ function deadlinesOf(cases: Case[]): DashboardDeadline[] {
                 caption: c.caption,
                 jurisdiction: c.jurisdiction,
                 currentStateName: c.currentState.name,
-                responsibleLawyer: lawyerRef(c),
+                responsibleLawyer: dashboardLawyerRef(c),
                 dueDate: deadline.dueDate,
                 businessDaysRemaining: deadline.businessDaysRemaining,
             }];
@@ -2977,7 +3401,7 @@ function prescriptionAlertsOf(cases: Case[]): DashboardPrescriptionAlert[] {
                 caseId: c.id,
                 sacNumber: c.sacNumber,
                 caption: c.caption,
-                responsibleLawyer: lawyerRef(c),
+                responsibleLawyer: dashboardLawyerRef(c),
                 legalQualificationName: p.legalQualificationName,
                 startsOn: p.startsOn,
                 expiresOn: p.expiresOn,
@@ -3061,7 +3485,7 @@ const administratorDashboard: Handler = ({ request }) => {
             const own = deadlines.filter((d) => d.responsibleLawyer.id === lawyer.id).map((d) => d.businessDaysRemaining);
             return {
                 lawyer: { id: lawyer.id, lastName: lawyer.lastName, firstName: lawyer.firstName },
-                activeCases: cases.filter((c) => c.responsibleLawyer.id === lawyer.id).length,
+                activeCases: cases.filter((c) => c.responsibleLawyer?.id === lawyer.id).length,
                 openDeadlines: {
                     overdue: own.filter((n) => n < 0).length,
                     dueToday: own.filter((n) => n === 0).length,
@@ -3093,6 +3517,351 @@ const administratorDashboard: Handler = ({ request }) => {
         team,
     };
     return ok(itemBody(dashboard));
+};
+
+/* ------------------------------------------------------------------ */
+/* GET /reports/monthly y /reports/monthly/file (V6 §3.13, HU43)       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Primer mes con reporte. En el backend es una configuración del servidor que
+ * se fija al desplegar (D-137); acá, una constante.
+ */
+const REPORTS_AVAILABLE_FROM = '2026-01';
+
+const RE_PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+const MONTH_NAMES = [
+    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+];
+
+function lastDayOf(period: string): string {
+    const [y, m] = period.split('-').map(Number);
+    const day = new Date(y, m, 0).getDate();
+    return `${period}-${String(day).padStart(2, '0')}`;
+}
+
+function shiftPeriod(period: string, months: number): string {
+    const [y, m] = period.split('-').map(Number);
+    const d = new Date(y, m - 1 + months, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** El acto vigente de la causa a esa fecha: el más reciente con `actDate` hasta ella (D-14). */
+function actAt(stored: StoredCase, date: string): StoredAct | undefined {
+    return actsOf(stored.id).filter((a) => a.actDate <= date).at(-1);
+}
+
+/** ¿Estaba en un estado terminal a esa fecha? "Prescripta" desde su declaración. */
+function terminalAt(stored: StoredCase, date: string): boolean {
+    if (stored.prescriptionDeclaration && stored.prescriptionDeclaration.prescriptionDate <= date) return true;
+    const act = actAt(stored, date);
+    if (!act || act.proceduralStateId === null) return false;
+    return db.proceduralStates.find((s) => s.id === act.proceduralStateId)?.terminal === true;
+}
+
+/**
+ * Las causas del reporte: vigentes y con fecha de inicio (D-129). Activa a
+ * una fecha: ya había ingresado y no estaba en un estado terminal.
+ */
+function reportCases(): StoredCase[] {
+    return db.cases.filter((c) => c.active && c.startDate !== null);
+}
+
+function activeAt(stored: StoredCase, date: string): boolean {
+    return (stored.startDate as string) <= date && !terminalAt(stored, date);
+}
+
+/** Ingresadas y archivadas de un mes, y activas al cierre. */
+function movementOf(cases: StoredCase[], period: string, cutoff: string) {
+    const startOfMonth = `${period}-01`;
+    const prevEnd = lastDayOf(shiftPeriod(period, -1));
+    const admitted = cases.filter((c) => (c.startDate as string) >= startOfMonth && (c.startDate as string) <= cutoff)
+    const archived = cases.filter((c) => !terminalAt(c, prevEnd) && terminalAt(c, cutoff) && (c.startDate as string) <= cutoff)
+    return {
+        atStart: cases.filter((c) => activeAt(c, prevEnd)),
+        admitted,
+        archived,
+        atEnd: cases.filter((c) => activeAt(c, cutoff)),
+    };
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+const pct = (part: number, total: number) => (total === 0 ? 0 : Math.round((part / total) * 100));
+
+function bandOf(elapsed: number) {
+    if (elapsed < 50) return 'UNDER_50' as const;
+    if (elapsed < 70) return 'FROM_50_TO_70' as const;
+    if (elapsed < 90) return 'FROM_70_TO_90' as const;
+    return 'FROM_90' as const;
+}
+
+/**
+ * Arma el reporte de un período. El mock lo calcula en cada pedido, también
+ * para los meses cerrados (el backend los toma de su foto, D-117): con la
+ * base del mock alcanza para ver la pantalla. Dos simplificaciones: el
+ * responsable es el de hoy y la prescripción es la de hoy, no a la fecha de
+ * corte. Un mes cerrado conserva a los abogados dados de baja que tenían causas
+ * (CA-43.5); el mes en curso, solo los vigentes (CA-15.12).
+ */
+function buildMonthlyReport(period: string, currentPeriod: string): MonthlyReport {
+    const status = period === currentPeriod ? 'IN_PROGRESS' : 'CLOSED';
+    const today = todayIso();
+    const cutoff = status === 'CLOSED' ? lastDayOf(period) : today;
+    const cases = reportCases();
+    const move = movementOf(cases, period, cutoff);
+
+    const prevPeriod = shiftPeriod(period, -1);
+    const prevMove = prevPeriod >= REPORTS_AVAILABLE_FROM ? movementOf(cases, prevPeriod, lastDayOf(prevPeriod)) : null;
+
+    const byJurisdiction = JURISDICTIONS.map((jurisdiction) => {
+        const of = (list: StoredCase[]) => list.filter((c) => c.jurisdiction === jurisdiction).length;
+        return {
+            jurisdiction,
+            atStart: of(move.atStart),
+            admitted: of(move.admitted),
+            archived: of(move.archived),
+            atEnd: of(move.atEnd),
+            percentage: pct(of(move.atEnd), move.atEnd.length),
+        };
+    });
+
+    const lawyerPool = db.lawyers.filter((l) =>
+        status === 'IN_PROGRESS' ? l.active : l.active || move.atEnd.some((c) => c.responsibleLawyerId === l.id),
+    );
+    /* Las huérfanas son el renglón "Sin asignar" (D-145): suman a
+       `activeCases`, pero no al promedio, el mínimo ni el máximo. */
+    const orphans = move.atEnd.filter((c) => c.responsibleLawyerId === null);
+    const assignedCount = move.atEnd.length - orphans.length;
+    const average = lawyerPool.length === 0 ? 0 : round1(assignedCount / lawyerPool.length);
+    const unassigned = {
+        criminal: orphans.filter((c) => c.jurisdiction === 'CRIMINAL').length,
+        administrative: orphans.filter((c) => c.jurisdiction === 'ADMINISTRATIVE').length,
+        amparo: orphans.filter((c) => c.jurisdiction === 'AMPARO').length,
+        total: orphans.length,
+    };
+    const lawyers = lawyerPool
+        .map((lawyer) => {
+            const own = move.atEnd.filter((c) => c.responsibleLawyerId === lawyer.id);
+            const count = (j: Jurisdiction) => own.filter((c) => c.jurisdiction === j).length;
+            return {
+                lawyer: {
+                    id: lawyer.id,
+                    lastName: lawyer.lastName,
+                    firstName: lawyer.firstName,
+                    registrationNumber: lawyer.registrationNumber,
+                },
+                criminal: count('CRIMINAL'),
+                administrative: count('ADMINISTRATIVE'),
+                amparo: count('AMPARO'),
+                total: own.length,
+                differenceFromAverage: round1(own.length - average),
+            };
+        })
+        .sort((a, b) => b.total - a.total || byText(a.lawyer.lastName, b.lawyer.lastName) || byText(a.lawyer.firstName, b.lawyer.firstName));
+    const totals = lawyers.map((l) => l.total);
+
+    const year = period.slice(0, 4);
+    const monthly = [];
+    for (let m = `${year}-01`; m <= period; m = shiftPeriod(m, 1)) {
+        if (m < REPORTS_AVAILABLE_FROM) {
+            monthly.push({ period: m, admitted: null, archived: null, balance: null, activeAtEnd: null });
+            continue;
+        }
+        const mv = movementOf(cases, m, m === currentPeriod ? today : lastDayOf(m));
+        monthly.push({
+            period: m,
+            admitted: mv.admitted.length,
+            archived: mv.archived.length,
+            balance: mv.admitted.length - mv.archived.length,
+            activeAtEnd: mv.atEnd.length,
+        });
+    }
+
+    /* Primero "Iniciada"; después los no terminales del fuero en el orden de
+       `GET /procedural-states`; después los escritos a mano (V6 L9421). */
+    const proceduralStates = JURISDICTIONS.map((jurisdiction) => {
+        const own = move.atEnd.filter((c) => c.jurisdiction === jurisdiction);
+        const acts = own.map((c) => actAt(c, cutoff))
+        const initial = acts.filter((a) => a === undefined).length;
+        const registered = db.proceduralStates
+            .filter((s) => s.jurisdiction === jurisdiction && s.active && !s.terminal)
+            .sort((a, b) => a.id - b.id)
+            .map((s) => ({
+                proceduralStateId: s.id as number | null,
+                name: s.name,
+                initial: false,
+                custom: false,
+                activeCases: acts.filter((a) => a?.proceduralStateId === s.id).length,
+            }));
+        const customNames = [...new Set(acts.map((a) => a?.customState).filter((n): n is string => !!n))].sort(byText);
+        const custom = customNames.map((name) => ({
+            proceduralStateId: null,
+            name,
+            initial: false,
+            custom: true,
+            activeCases: acts.filter((a) => a?.customState === name).length,
+        }));
+        return {
+            jurisdiction,
+            activeCases: own.length,
+            states: [
+                { proceduralStateId: null, name: INITIAL_STATE_NAME, initial: true, custom: false, activeCases: initial },
+                ...registered,
+                ...custom,
+            ],
+        };
+    });
+
+    const criminal = move.atEnd
+        .filter((c) => c.jurisdiction === 'CRIMINAL')
+        .map(toCase)
+        .filter((c) => c.prescription !== null);
+    const prescription = {
+        cases: criminal.length,
+        bands: PRESCRIPTION_BANDS.map((band) => {
+            const n = criminal.filter((c) => bandOf(c.prescription?.elapsedPercentage ?? 0) === band).length;
+            return { band, cases: n, percentage: pct(n, criminal.length) };
+        }),
+        alerts: criminal
+            .filter((c) => (c.prescription?.elapsedPercentage ?? 0) >= 70)
+            .sort((a, b) => (b.prescription?.elapsedPercentage ?? 0) - (a.prescription?.elapsedPercentage ?? 0) || a.id - b.id)
+            .map((c) => ({
+                caseId: c.id,
+                sacNumber: c.sacNumber,
+                caption: c.caption,
+                responsibleLawyer: lawyerRef(c),
+                legalQualificationName: c.prescription?.legalQualificationName ?? '',
+                elapsedPercentage: c.prescription?.elapsedPercentage ?? 0,
+                expired: c.prescription?.expired ?? false,
+            })),
+    };
+
+    /* Plazos de actos procesales que vencen en el mes, según el acto siguiente (D-119). */
+    const start = `${period}-01`;
+    const end = lastDayOf(period);
+    const deadlines = { total: 0, metOnTime: 0, metOnLastDay: 0, overdue: 0, pending: 0, interruptiveActs: 0 };
+    for (const c of cases) {
+        const acts = actsOf(c.id);
+        acts.forEach((act, i) => {
+            const due = act.deadline?.dueDate;
+            if (!due || due < start || due > end) return;
+            const next = acts.slice(i + 1).find((a) => a.actDate <= cutoff);
+            deadlines.total += 1;
+            if (next && next.actDate < due) deadlines.metOnTime += 1;
+            else if (next && next.actDate === due) deadlines.metOnLastDay += 1;
+            else if (due < cutoff || status === 'CLOSED') deadlines.overdue += 1;
+            else deadlines.pending += 1;
+        });
+        deadlines.interruptiveActs += interruptiveActsOf(c.id).filter((a) => a.actDate >= start && a.actDate <= cutoff).length;
+    }
+
+    return {
+        period,
+        status,
+        dataAsOf: cutoff,
+        takenAt: status === 'CLOSED' ? `${shiftPeriod(period, 1)}-01T08:00:00-03:00` : nowIso(),
+        availableFrom: REPORTS_AVAILABLE_FROM,
+        currentPeriod,
+        summary: {
+            activeCases: move.atEnd.length,
+            admitted: move.admitted.length,
+            archived: move.archived.length,
+            admittedChange: prevMove ? move.admitted.length - prevMove.admitted.length : null,
+            archivedChange: prevMove ? move.archived.length - prevMove.archived.length : null,
+            averagePerLawyer: average,
+            minPerLawyer: totals.length ? Math.min(...totals) : null,
+            maxPerLawyer: totals.length ? Math.max(...totals) : null,
+        },
+        byJurisdiction,
+        lawyers,
+        unassigned,
+        monthly,
+        proceduralStates,
+        prescription,
+        deadlines,
+    };
+}
+
+type PeriodResult = { ok: true; period: string; currentPeriod: string } | { ok: false; response: MockResponse };
+
+/** `period`: `AAAA-MM`, entre `availableFrom` y el mes en curso. Sin él, el último cerrado. */
+function readReportPeriod(query: URLSearchParams): PeriodResult {
+    const currentPeriod = todayIso().slice(0, 7);
+    const raw = query.get('period');
+    if (raw !== null && raw !== '' && !RE_PERIOD.test(raw)) {
+        return { ok: false, response: invalidQuery({ period: 'Debe tener el formato AAAA-MM.' }) };
+    }
+    const lastClosed = shiftPeriod(currentPeriod, -1);
+    const period = raw === null || raw === ''
+        ? (lastClosed >= REPORTS_AVAILABLE_FROM ? lastClosed : currentPeriod)
+        : raw;
+    if (period < REPORTS_AVAILABLE_FROM || period > currentPeriod) {
+        return { ok: false, response: fail(404, ERRORS.monthlyReportNotFound) };
+    }
+    return { ok: true, period, currentPeriod };
+}
+
+const monthlyReport: Handler = ({ request }) => {
+    const auth = requireAdmin(request);
+    if (!auth.ok) return auth.response;
+
+    const period = readReportPeriod(request.query);
+    if (!period.ok) return period.response;
+
+    return ok(itemBody(buildMonthlyReport(period.period, period.currentPeriod)));
+};
+
+/** "Agosto de 2026". */
+function periodLabel(period: string): string {
+    const [y, m] = period.split('-').map(Number);
+    const name = MONTH_NAMES[m - 1];
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)} de ${y}`;
+}
+
+/**
+ * El PDF del reporte (V6 L9616-9707). El mock escribe una hoja de texto con
+ * los mismos datos: lo que importa acá es la descarga, no el diseño.
+ */
+const monthlyReportFile: Handler = ({ request }) => {
+    const auth = requireAdmin(request);
+    if (!auth.ok) return auth.response;
+
+    const disposition = readDisposition(request.query, 'attachment');
+    if (!disposition.ok) return disposition.response;
+
+    const period = readReportPeriod(request.query);
+    if (!period.ok) return period.response;
+
+    const report = buildMonthlyReport(period.period, period.currentPeriod);
+    const s = report.summary;
+    const lines = [
+        'Vázquez y Zárate',
+        'Reporte mensual de gestión de causas',
+        periodLabel(report.period),
+        `Datos al ${report.dataAsOf} · Emitido por ${auth.user.lastName}, ${auth.user.firstName}`,
+        ...(report.status === 'IN_PROGRESS' ? [`Mes en curso · datos al ${report.dataAsOf}`] : []),
+        '',
+        `1. Resumen: ${s.activeCases} causas activas, ${s.admitted} ingresadas, ${s.archived} archivadas.`,
+        `2. Causas por fuero: ${report.byJurisdiction.map((j) => `${j.jurisdiction} ${j.atEnd}`).join(' · ')}`,
+        `3. Carga por abogado. Promedio: ${s.averagePerLawyer}`,
+        ...report.lawyers.map((l) => `   ${l.lawyer.lastName}, ${l.lawyer.firstName}: ${l.total}`),
+        ...(report.unassigned.total > 0 ? [`   Sin asignar: ${report.unassigned.total}`] : []),
+        `5. Prescripción: ${report.prescription.cases} causas penales`,
+        `6. Plazos del mes: ${report.deadlines.total}`,
+    ];
+
+    return {
+        status: 200,
+        body: null,
+        file: {
+            content: buildPdf([lines]),
+            contentType: PDF_MIME,
+            fileName: `Reporte_${report.period}.pdf`,
+            disposition: disposition.value,
+        },
+    };
 };
 
 /* ------------------------------------------------------------------ */
@@ -3228,10 +3997,15 @@ const updateCase: Handler = ({ request, params }) => {
         else details.harmfulActTermDayType = 'Debe ser BUSINESS o CONSECUTIVE.';
     }
     if (has('responsibleLawyerId')) {
+        // `null` no deja huérfana a la causa: eso sólo lo hace la baja de un abogado (D-143).
         const id = readBodyId(body.responsibleLawyerId);
         if (id === undefined || !db.lawyers.some((l) => l.id === id && l.active)) {
             details.responsibleLawyerId = 'No existe un abogado vigente con ese identificador.';
-        } else next.responsibleLawyerId = id;
+        } else {
+            next.responsibleLawyerId = id;
+            // Reasignar una huérfana le borra `orphanedAt` (D-143).
+            next.orphanedAt = null;
+        }
     }
     if (has('proceduralRole')) {
         if (!isProceduralRole(body.proceduralRole, stored.jurisdiction)) details.proceduralRole = 'El rol procesal no corresponde al fuero.';
@@ -3302,6 +4076,10 @@ const updateCase: Handler = ({ request, params }) => {
     }
 
     const folderMoves = next.caption !== stored.caption || next.responsibleLawyerId !== stored.responsibleLawyerId;
+    // D-147: un cambio de responsable queda en la línea de vida (no si es el mismo).
+    if (next.responsibleLawyerId !== undefined) {
+        recordResponsibleChange(stored.id, stored.responsibleLawyerId, next.responsibleLawyerId, 'MANUAL', auth.user.id, nowIso());
+    }
     Object.assign(stored, next);
     if (folderMoves && stored.folder) {
         // Una carpeta que no está creada no tiene nada que mover en Drive.
@@ -3483,10 +4261,11 @@ const updateProceduralAct: Handler = ({ request, params }) => {
 
     const stored = db.cases.find((c) => c.id === caseId && c.active);
     if (!stored) return fail(404, ERRORS.caseNotFound);
-    const act = db.proceduralActs.find((a) => a.id === actId && a.caseId === stored.id);
+    // Uno anulado es `404`, como uno inexistente (D-124).
+    const act = db.proceduralActs.find((a) => a.id === actId && a.caseId === stored.id && a.active);
     if (!act) return fail(404, ERRORS.proceduralActNotFound);
 
-    if (!isResponsibleLawyer(auth.user, stored)) return fail(403, ERRORS.forbiddenNotResponsibleModify);
+    if (!canActOnCase(auth.user, stored)) return fail(403, ERRORS.forbiddenNotResponsibleModify);
 
     const body = asObject(request.body);
     const keys = Object.keys(body);
@@ -3586,6 +4365,56 @@ const updateProceduralAct: Handler = ({ request, params }) => {
     act.lastModifiedAt = nowIso();
 
     return ok(itemBody(toProceduralAct(act)));
+};
+
+/* ------------------------------------------------------------------ */
+/* DELETE /cases/{caseId}/procedural-acts/{actId} (V6, HU29)           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Anula un acto procesal (HU29, V6 §3.8, D-124). Lo hace el responsable
+ * **actual** de la causa, como el registro y la modificación, y en el orden
+ * del contrato: `404` (causa, acto), `403`, `400`, `422`.
+ *
+ * Es una baja lógica: el acto queda con `active: false` y la anulación en la
+ * auditoría. Para el cliente deja de existir. El estado de la causa no se
+ * escribe: sale del acto vigente más reciente en la próxima lectura
+ * (`actsOf`), así que sin actos vuelve a "Iniciada" (y en un amparo vuelve a
+ * correr el plazo del acto lesivo) y anular el acto que la cerró la reabre
+ * (D-99). Una causa "Prescripta" no admite anular sus actos.
+ */
+const deleteProceduralAct: Handler = ({ request, params }) => {
+    const auth = requireUser(request);
+    if (!auth.ok) return auth.response;
+
+    const caseId = readRouteId(params, 'caseId');
+    if (caseId === undefined) return fail(400, ERRORS.invalidCaseId);
+    const actId = readRouteId(params, 'actId');
+    if (actId === undefined) return fail(400, ERRORS.invalidActId);
+
+    const stored = db.cases.find((c) => c.id === caseId && c.active);
+    if (!stored) return fail(404, ERRORS.caseNotFound);
+    const act = db.proceduralActs.find((a) => a.id === actId && a.caseId === stored.id && a.active);
+    if (!act) return fail(404, ERRORS.proceduralActNotFound);
+
+    if (!canActOnCase(auth.user, stored)) return fail(403, ERRORS.forbiddenNotResponsibleAnnul);
+
+    // El cuerpo es opcional: el motivo de la anulación.
+    const body = asObject(request.body);
+    if (body.reason !== undefined && body.reason !== null && typeof body.reason !== 'string') {
+        return validationError({ reason: MSG_NOT_TEXT });
+    }
+    const reason = optionalText(body.reason);
+    if (reason !== null && reason.length > REASON_MAX) {
+        return validationError({ reason: `Debe tener hasta ${REASON_MAX} caracteres.` });
+    }
+
+    // "Prescripta" no la puso un acto: anular uno no la saca de ahí (D-99).
+    if (stored.prescriptionDeclaration) return fail(422, ERRORS.prescribedCaseAnnul);
+
+    act.active = false;
+    act.annulment = { reason, byId: auth.user.id, at: nowIso() };
+    return NO_CONTENT;
 };
 
 /* ------------------------------------------------------------------ */
@@ -3829,6 +4658,8 @@ const ROUTES: Route[] = [
     { method: 'POST', path: '/clients', pattern: /^\/clients$/, handler: createClient },
     { method: 'GET', path: '/clients', pattern: /^\/clients$/, handler: listClients },
     { method: 'GET', path: '/clients/:clientId', pattern: /^\/clients\/(?<clientId>[^/]+)$/, handler: getClient },
+    { method: 'PATCH', path: '/clients/:clientId', pattern: /^\/clients\/(?<clientId>[^/]+)$/, handler: updateClient },
+    { method: 'DELETE', path: '/clients/:clientId', pattern: /^\/clients\/(?<clientId>[^/]+)$/, handler: deleteClient },
 
     { method: 'POST', path: '/cases', pattern: /^\/cases$/, handler: createCase },
     { method: 'GET', path: '/cases', pattern: /^\/cases$/, handler: listCases },
@@ -3849,6 +4680,7 @@ const ROUTES: Route[] = [
     { method: 'GET', path: '/cases/:caseId/procedural-acts', pattern: /^\/cases\/(?<caseId>[^/]+)\/procedural-acts$/, handler: listProceduralActs },
     { method: 'GET', path: '/cases/:caseId/procedural-acts/:actId', pattern: /^\/cases\/(?<caseId>[^/]+)\/procedural-acts\/(?<actId>[^/]+)$/, handler: getProceduralAct },
     { method: 'PATCH', path: '/cases/:caseId/procedural-acts/:actId', pattern: /^\/cases\/(?<caseId>[^/]+)\/procedural-acts\/(?<actId>[^/]+)$/, handler: updateProceduralAct },
+    { method: 'DELETE', path: '/cases/:caseId/procedural-acts/:actId', pattern: /^\/cases\/(?<caseId>[^/]+)\/procedural-acts\/(?<actId>[^/]+)$/, handler: deleteProceduralAct },
     { method: 'GET', path: '/cases/:caseId/timeline', pattern: /^\/cases\/(?<caseId>[^/]+)\/timeline$/, handler: getCaseTimeline },
 
     { method: 'POST', path: '/cases/:caseId/interruptive-acts', pattern: /^\/cases\/(?<caseId>[^/]+)\/interruptive-acts$/, handler: createInterruptiveAct },
@@ -3861,10 +4693,14 @@ const ROUTES: Route[] = [
     { method: 'POST', path: '/document-templates', pattern: /^\/document-templates$/, handler: createDocumentTemplate },
     { method: 'GET', path: '/document-templates', pattern: /^\/document-templates$/, handler: listDocumentTemplates },
     { method: 'GET', path: '/document-templates/:templateId', pattern: /^\/document-templates\/(?<templateId>[^/]+)$/, handler: getDocumentTemplate },
+    { method: 'PATCH', path: '/document-templates/:templateId', pattern: /^\/document-templates\/(?<templateId>[^/]+)$/, handler: updateDocumentTemplate },
+    { method: 'DELETE', path: '/document-templates/:templateId', pattern: /^\/document-templates\/(?<templateId>[^/]+)$/, handler: deleteDocumentTemplate },
     { method: 'GET', path: '/document-templates/:templateId/file', pattern: /^\/document-templates\/(?<templateId>[^/]+)\/file$/, handler: downloadDocumentTemplate },
 
     { method: 'GET', path: '/dashboards/lawyer', pattern: /^\/dashboards\/lawyer$/, handler: lawyerDashboard },
     { method: 'GET', path: '/dashboards/administrator', pattern: /^\/dashboards\/administrator$/, handler: administratorDashboard },
+    { method: 'GET', path: '/reports/monthly', pattern: /^\/reports\/monthly$/, handler: monthlyReport },
+    { method: 'GET', path: '/reports/monthly/file', pattern: /^\/reports\/monthly\/file$/, handler: monthlyReportFile },
 
 ];
 

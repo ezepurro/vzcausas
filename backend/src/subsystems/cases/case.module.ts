@@ -7,6 +7,8 @@ import { PRESCRIPTION_STATUS } from '@subsystems/deadlines/core/domain/ports/pre
 import { ActiveCasesCounterPort } from '@subsystems/legal-parameters/core/domain/ports/active-cases-counter.port';
 import { LegalParametersModule } from '@subsystems/legal-parameters/legal-parameters.module';
 import { ActiveCasesCounterPort as PeopleActiveCasesCounterPort } from '@subsystems/people/core/domain/ports/active-cases-counter.port';
+import { LawyerCasesPort } from '@subsystems/people/core/domain/ports/lawyer-cases.port';
+import { ClientCaseCaptionsPort } from '@subsystems/people/core/domain/ports/client-case-captions.port';
 import { PeopleModule } from '@subsystems/people/people.module';
 import { DocumentsModule } from '@subsystems/documents/documents.module';
 import { GetCase } from './core/application/use-cases/case/get-case.use-case';
@@ -26,6 +28,7 @@ import { CaseFileHttpMapper } from './infrastructure/http/mappers/case-file-http
 import { GetCaseTimeline } from './core/application/use-cases/case/get-case-timeline.use-case';
 import { GetProceduralAct } from './core/application/use-cases/procedural-act/get-procedural-act.use-case';
 import { UpdateProceduralAct } from './core/application/use-cases/procedural-act/update-procedural-act.use-case';
+import { DeactivateProceduralAct } from './core/application/use-cases/procedural-act/deactivate-procedural-act.use-case';
 import { ListCases } from './core/application/use-cases/case/list-cases.use-case';
 import { ListCustomStates } from './core/application/use-cases/case/list-custom-states.use-case';
 import { ListActivePrescriptions } from './core/application/use-cases/prescription/list-active-prescriptions.use-case';
@@ -36,11 +39,18 @@ import { RegisterInterruptiveAct } from './core/application/use-cases/interrupti
 import { DeclarePrescription } from './core/application/use-cases/prescription/declare-prescription.use-case';
 import { DeclareQualificationPrescription } from './core/application/use-cases/prescription/declare-qualification-prescription.use-case';
 import { UpdateCase } from './core/application/use-cases/case/update-case.use-case';
+import { CaseFolderAnnouncer } from './core/application/use-cases/case/case-folder-announcer';
+import { FollowClientRename } from './core/application/use-cases/case/follow-client-rename.use-case';
+import { PeopleClientCaseCaptionsAdapter } from './infrastructure/acl/people-client-case-captions.adapter';
+import { AnnounceReassignedCaseFolders } from './core/application/use-cases/case/announce-reassigned-case-folders.use-case';
 import { DeactivateCase } from './core/application/use-cases/case/deactivate-case.use-case';
+import { ReassignLawyerCases } from './core/application/use-cases/case/reassign-lawyer-cases.use-case';
+import { PeopleLawyerCasesAdapter } from './infrastructure/acl/people-lawyer-cases.adapter';
 import { RegisterCase } from './core/application/use-cases/case/register-case.use-case';
 import { RegisterProceduralAct } from './core/application/use-cases/procedural-act/register-procedural-act.use-case';
 import { RequestCaseFolder } from './core/application/use-cases/case/request-case-folder.use-case';
 import { CASE_FOLDER_OUTCOMES } from './core/domain/ports/case/case-folder-outcome.port';
+import { CASE_RESPONSIBLE_CHANGE_REPOSITORY } from './core/domain/ports/responsible-change/case-responsible-change.repository';
 import { CASE_FOLDER_STATE } from './core/domain/ports/case/case-folder-state.port';
 import { CASE_REPOSITORY } from './core/domain/ports/case/case.repository';
 import { CASE_TIMELINE_QUERY } from './core/domain/ports/case/case-timeline-query.port';
@@ -67,6 +77,7 @@ import { InterruptiveActHttpMapper } from './infrastructure/http/mappers/interru
 import { ProceduralActHttpMapper } from './infrastructure/http/mappers/procedural-act-http.mapper';
 import { TimelineHttpMapper } from './infrastructure/http/mappers/timeline-http.mapper';
 import { PrismaCaseFolderStateAdapter } from './infrastructure/persistence/prisma/prisma-case-folder-state.adapter';
+import { PrismaCaseResponsibleChangeRepository } from './infrastructure/persistence/prisma/prisma-case-responsible-change.repository';
 import { PrismaCaseRepository } from './infrastructure/persistence/prisma/prisma-case.repository';
 import { CaseTimelinePrismaAdapter } from './infrastructure/persistence/prisma/case-timeline-prisma.adapter';
 import { CriminalPrescriptionQueryPrismaAdapter } from './infrastructure/persistence/prisma/criminal-prescription-query-prisma.adapter';
@@ -182,8 +193,11 @@ import { PrismaProceduralActRepository } from './infrastructure/persistence/pris
     GetProceduralAct,
     // HU28: corrects an act, recalculates the case (D-99) and audits it; answers with `GetProceduralAct`.
     UpdateProceduralAct,
+    DeactivateProceduralAct,
     ProceduralActHttpMapper,
     { provide: CASE_REPOSITORY, useClass: PrismaCaseRepository },
+    // HU27, D-147: the changes of responsible, written with the change and read by the line of life.
+    { provide: CASE_RESPONSIBLE_CHANGE_REPOSITORY, useClass: PrismaCaseResponsibleChangeRepository },
     { provide: PROCEDURAL_ACT_REPOSITORY, useClass: PrismaProceduralActRepository },
     // HU31: actos interruptivos. Su efecto sobre la prescripción no se guarda:
     // lo calculan `PrismaCaseRepository` y `withDeadlines` en cada lectura de la causa.
@@ -201,6 +215,17 @@ import { PrismaProceduralActRepository } from './infrastructure/persistence/pris
     // their own subsystems, which is why one is imported aliased here.
     { provide: ActiveCasesCounterPort, useClass: LegalParametersActiveCasesCounterAdapter },
     { provide: PeopleActiveCasesCounterPort, useClass: PeopleActiveCasesCounterAdapter },
+    // HU15: la baja de un abogado reparte sus causas o las deja huérfanas (D-143). El
+    // puerto es de `people`; `cases` lo implementa porque qué es una causa activa y qué
+    // implica reasignarla son reglas suyas. Solo se exporta el token.
+    ReassignLawyerCases,
+    AnnounceReassignedCaseFolders,
+    { provide: LawyerCasesPort, useClass: PeopleLawyerCasesAdapter },
+    // HU10: the captions of a client's cases follow its new name (D-121). The
+    // port is `people`'s; `cases` implements it because the caption is its own.
+    CaseFolderAnnouncer,
+    FollowClientRename,
+    { provide: ClientCaseCaptionsPort, useClass: PeopleClientCaseCaptionsAdapter },
     // HU52: la prescripción de las causas penales activas, para la verificación
     // diaria de `deadlines`. El puerto es suyo; `cases` lo implementa porque la
     // regla de la prescripción es de `cases` (V-04, V-05 de
@@ -214,6 +239,13 @@ import { PrismaProceduralActRepository } from './infrastructure/persistence/pris
     { provide: OPEN_DEADLINE_QUERY, useClass: PrismaOpenDeadlineQueryAdapter },
     { provide: OPEN_DEADLINES, useClass: DeadlinesOpenDeadlinesAdapter },
   ],
-  exports: [ActiveCasesCounterPort, PeopleActiveCasesCounterPort, PRESCRIPTION_STATUS, OPEN_DEADLINES],
+  exports: [
+    ActiveCasesCounterPort,
+    PeopleActiveCasesCounterPort,
+    LawyerCasesPort,
+    ClientCaseCaptionsPort,
+    PRESCRIPTION_STATUS,
+    OPEN_DEADLINES,
+  ],
 })
 export class CasesModule {}

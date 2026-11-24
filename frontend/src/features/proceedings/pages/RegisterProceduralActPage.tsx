@@ -1,19 +1,22 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
+import { useCan } from '@/app/access/useCan'
 import { useCurrentUser } from '@/app/providers/AuthContext'
 import { useToast } from '@/app/providers/ToastContext'
 import { useGoBack } from '@/app/router/useGoBack'
 import { isApiError } from '@/shared/api/ApiError'
-import { Breadcrumbs, Button, LoadingState, Panel, type BreadcrumbItem } from '@/shared/components/ui'
+import { Breadcrumbs, Button, LoadError, LoadingState, Panel, type BreadcrumbItem } from '@/shared/components/ui'
 import type { ComboboxOption } from '@/shared/components/forms'
 import { useFocusFirstError } from '@/shared/hooks/useFocusFirstError'
+import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { formatDate, todayIsoDate } from '@/shared/lib/dates'
 import { formatPersonFullName } from '@/shared/lib/personName'
 import {
     CaseHeader,
     CaseHeaderSkeleton,
     CasePrescriptionBar,
-    isResponsibleLawyer,
+    canActOnCase,
+    casesListPath,
     NO_SAC_LABEL,
     useCase,
     type Case,
@@ -83,8 +86,10 @@ export function RegisterProceduralActPage() {
     const title = editing ? 'Modificar acto procesal' : 'Registrar acto procesal'
 
     const c = caseQuery.data
+    usePageTitle(c ? `${title} · ${c.caption}` : title)
     const crumbs: BreadcrumbItem[] = [
-        { label: 'Causas', onClick: () => navigate('/causas') },
+        // Al último listado, con sus filtros (`casesListPath`).
+        { label: 'Causas', onClick: () => navigate(casesListPath()) },
         ...(c ? [{ label: c.sacNumber ?? NO_SAC_LABEL, onClick: () => navigate(`/causas/${c.id}`) }] : []),
         { label: title },
     ]
@@ -103,17 +108,15 @@ export function RegisterProceduralActPage() {
         )
     } else if (caseQuery.isError) {
         body = (
-            <Empty
-                title="No se pudo cargar la causa"
-                text={isApiError(caseQuery.error) ? caseQuery.error.message : 'Ocurrió un error inesperado.'}
-            />
+            <Panel>
+                <LoadError title="No se pudo cargar la causa" error={caseQuery.error} onRetry={() => void caseQuery.refetch()} retrying={caseQuery.isFetching} />
+            </Panel>
         )
     } else if (editing && actQuery.isError) {
         body = (
-            <Empty
-                title="No se pudo cargar el acto procesal"
-                text={isApiError(actQuery.error) ? actQuery.error.message : 'Ocurrió un error inesperado.'}
-            />
+            <Panel>
+                <LoadError title="No se pudo cargar el acto procesal" error={actQuery.error} onRetry={() => void actQuery.refetch()} retrying={actQuery.isFetching} />
+            </Panel>
         )
     } else {
         // La clave rearma el formulario si se pasa de un acto a otro sin desmontar la ruta.
@@ -141,6 +144,8 @@ export function RegisterProceduralActPage() {
 function RegisterProceduralAct({ case: c, act }: { case: Case; act?: ProceduralAct }) {
     const toast = useToast()
     const { lawyer } = useCurrentUser()
+    /* En una causa huérfana los actos son del Administrador (D-143). */
+    const actOnOrphanCase = useCan('cases.actOnOrphanCase')
     const { jurisdiction } = c
 
     const [values, setValues] = useState<ProceduralActFormValues>(() => act ? toActFormValues(act) : {
@@ -277,11 +282,14 @@ function RegisterProceduralAct({ case: c, act }: { case: Case; act?: ProceduralA
     /* ---------------- pantalla ---------------- */
 
     let content: ReactNode
-    if (!isResponsibleLawyer(c, lawyer?.id ?? null)) {
+    if (!canActOnCase(c, lawyer?.id ?? null, actOnOrphanCase)) {
+        const who = c.responsibleLawyer === null ? 'el Administrador' : 'el abogado responsable'
         content = (
             <Empty
-                title={act ? 'Sólo el abogado responsable modifica actos procesales' : 'Sólo el abogado responsable registra actos procesales'}
-                text={`El responsable de esta causa es ${formatPersonFullName(c.responsibleLawyer)}.`}
+                title={act ? `Solo ${who} modifica actos procesales` : `Solo ${who} registra actos procesales`}
+                text={c.responsibleLawyer === null
+                    ? 'Esta causa no tiene abogado responsable: sus actos los registra el Administrador.'
+                    : `El responsable de esta causa es ${formatPersonFullName(c.responsibleLawyer)}.`}
                 action={<Button variant="secondary" size="md" onClick={backToCase}>Volver a la causa</Button>}
             />
         )
@@ -293,10 +301,9 @@ function RegisterProceduralAct({ case: c, act }: { case: Case; act?: ProceduralA
         )
     } else if (statesQuery.isError) {
         content = (
-            <Empty
-                title="No se pudieron cargar los estados procesales"
-                text={isApiError(statesQuery.error) ? statesQuery.error.message : 'Ocurrió un error inesperado.'}
-            />
+            <Panel>
+                <LoadError title="No se pudieron cargar los estados procesales" error={statesQuery.error} onRetry={() => void statesQuery.refetch()} retrying={statesQuery.isFetching} />
+            </Panel>
         )
     } else if (!act && isInTerminalState(c, states)) {
         // Una causa terminal no admite actos nuevos, pero sí corregir el que

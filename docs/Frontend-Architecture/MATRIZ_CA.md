@@ -31,6 +31,36 @@ que corresponde al servidor: el frontend muestra lo que recibe y no lo prueba.
 | CA-9.10 | `unit/app/access.test.ts` (unit)<br>Backend |
 | CA-9.11 | Backend |
 
+## HU-10
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-10.1 | `components/clients/ClientsPage.edit.test.tsx` (componentes)<br>`unit/clients/buildClientPatch.test.ts` (unit)<br>Backend |
+| CA-10.2 | `components/clients/clientMutations.cache.test.tsx` (componentes)<br>Backend |
+| CA-10.3 | `components/clients/ClientsPage.edit.test.tsx` (componentes)<br>`unit/clients/buildClientPatch.test.ts` (unit) |
+| CA-10.4 | `components/clients/ClientsPage.edit.test.tsx` (componentes) |
+| CA-10.5 | Backend |
+| CA-10.6 | `components/clients/ClientsPage.edit.test.tsx` (componentes) |
+| CA-10.7 | `components/clients/ClientsPage.edit.test.tsx` (componentes)<br>`unit/clients/buildClientPatch.test.ts` (unit) |
+| CA-10.8 | `unit/clients/buildClientPatch.test.ts` (unit)<br>Backend |
+| CA-10.9 | `components/clients/clientMutations.cache.test.tsx` (componentes)<br>Backend |
+| CA-10.10 | Backend |
+| CA-10.11 | `components/clients/ClientsPage.edit.test.tsx` (componentes) |
+
+## HU-11
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-11.1 | `components/clients/ClientsPage.delete.test.tsx` (componentes) |
+| CA-11.2 | `components/clients/ClientsPage.delete.test.tsx` (componentes)<br>`unit/cases/activeCases.test.ts` (unit) |
+| CA-11.3 | `components/clients/clientMutations.cache.test.tsx` (componentes)<br>Backend |
+| CA-11.4 | Backend |
+| CA-11.5 | `components/clients/ClientsPage.delete.test.tsx` (componentes)<br>Backend |
+| CA-11.6 | `components/clients/ClientsPage.edit.test.tsx` (componentes) |
+| CA-11.7 | `components/clients/ClientsPage.delete.test.tsx` (componentes)<br>Backend |
+| CA-11.8 | Backend |
+| CA-11.9 | `components/clients/ClientsPage.delete.test.tsx` (componentes) |
+
 ## HU-14
 
 | Criterio | Dónde se cubre |
@@ -43,6 +73,24 @@ que corresponde al servidor: el frontend muestra lo que recibe y no lo prueba.
 | CA-14.6 | `components/lawyers/LawyersPage.edit.test.tsx` (componentes)<br>`unit/app/actionAccess.test.ts` (unit) |
 | CA-14.7 | `unit/lawyers/buildLawyerPatch.test.ts` (unit) |
 | CA-14.10 | `unit/lawyers/buildLawyerPatch.test.ts` (unit) |
+
+## HU-15
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-15.1 | `components/lawyers/LawyersPage.delete.test.tsx` (componentes) |
+| CA-15.2 | `components/lawyers/LawyersPage.delete.test.tsx` (componentes) |
+| CA-15.3 | `components/lawyers/LawyersPage.delete.test.tsx` (componentes) |
+| CA-15.4 | Backend |
+| CA-15.5 | `components/lawyers/LawyersPage.delete.test.tsx` (componentes)<br>`unit/lawyers/reassignment.test.ts` (unit) |
+| CA-15.6 | Backend |
+| CA-15.7 | `components/cases/disabledReason.test.tsx` (componentes)<br>`components/lawyers/LawyersPage.delete.test.tsx` (componentes)<br>`unit/app/actionAccess.test.ts` (unit) |
+| CA-15.8 | `components/lawyers/LawyersPage.delete.test.tsx` (componentes) |
+| CA-15.9 | `components/lawyers/LawyersPage.delete.test.tsx` (componentes) |
+| CA-15.10 | `components/lawyers/LawyersPage.delete.test.tsx` (componentes)<br>`unit/lawyers/reassignment.test.ts` (unit) |
+| CA-15.11 | Backend |
+| CA-15.12 | Backend |
+| CA-15.13 | `components/lawyers/LawyersPage.delete.test.tsx` (componentes) |
 
 ## HU-18
 
@@ -64,7 +112,7 @@ que corresponde al servidor: el frontend muestra lo que recibe y no lo prueba.
 | Criterio | Dónde se cubre |
 | --- | --- |
 | CA-19.1 | `components/cases/CaseDetailPage.edit.test.tsx` (componentes) |
-| CA-19.2 | `components/cases/CaseDetailPage.edit.test.tsx` (componentes)<br>`unit/cases/buildCasePatch.test.ts` (unit) |
+| CA-19.2 | `components/cases/CaseDetailPage.edit.test.tsx` (componentes)<br>`components/cases/CaseDetailPage.orphan.test.tsx` (componentes)<br>`unit/cases/buildCasePatch.test.ts` (unit) |
 | CA-19.3 | `components/cases/CaseDetailPage.edit.test.tsx` (componentes) |
 | CA-19.4 | Backend |
 | CA-19.5 | `components/cases/CaseDetailPage.edit.test.tsx` (componentes) |
@@ -89,7 +137,7 @@ que corresponde al servidor: el frontend muestra lo que recibe y no lo prueba.
 | CA-20.3 | `components/cases/CasesPage.test.tsx` (componentes) |
 | CA-20.4 | `components/cases/CasesPage.test.tsx` (componentes)<br>`unit/cases/stateFilter.test.ts` (unit) |
 | CA-20.5 | `unit/cases/deadlineStatus.test.ts` (unit) |
-| CA-20.6 | `components/cases/CasesPage.test.tsx` (componentes) |
+| CA-20.6 | `components/cases/CasesPage.test.tsx` (componentes)<br>`components/shared/listFooter.test.tsx` (componentes) |
 | CA-20.7 | `e2e/cases.spec.ts` (e2e)<br>`unit/app/access.test.ts` (unit) |
 | CA-20.8 | `e2e/cases.spec.ts` (e2e) |
 
@@ -190,6 +238,23 @@ que corresponde al servidor: el frontend muestra lo que recibe y no lo prueba.
 | CA-28.10 | `components/proceedings/RegisterProceduralActPage.edit.test.tsx` (componentes) |
 | CA-28.11 | Backend |
 
+## HU-29
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-29.1 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes)<br>`unit/cases/proceduralActAnnulment.test.ts` (unit) |
+| CA-29.2 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes) |
+| CA-29.3 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes) |
+| CA-29.4 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes) |
+| CA-29.5 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes) |
+| CA-29.6 | Backend |
+| CA-29.7 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes)<br>`unit/contract/permissions.test.ts` (unit) |
+| CA-29.8 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes) |
+| CA-29.9 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes)<br>Backend |
+| CA-29.10 | `components/cases/CaseDetailPage.annulAct.test.tsx` (componentes)<br>`unit/cases/proceduralActAnnulment.test.ts` (unit) |
+| CA-29.11 | Backend |
+| CA-29.12 | Backend |
+
 ## HU-31
 
 | Criterio | Dónde se cubre |
@@ -221,6 +286,7 @@ que corresponde al servidor: el frontend muestra lo que recibe y no lo prueba.
 | CA-33.5 | `components/cases/CaseDetailPage.prescription.test.tsx` (componentes) |
 | CA-33.9 | `components/cases/CaseDetailPage.prescription.test.tsx` (componentes) |
 | CA-33.16 | `components/cases/CaseDetailPage.prescription.test.tsx` (componentes)<br>`components/cases/CaseDetailPage.timeline.test.tsx` (componentes) |
+| CA-33.18 | `components/cases/CaseDetailPage.edit.test.tsx` (componentes) |
 | CA-33.19 | `components/cases/CaseDetailPage.prescription.test.tsx` (componentes) |
 
 ## HU-34
@@ -250,6 +316,33 @@ que corresponde al servidor: el frontend muestra lo que recibe y no lo prueba.
 | CA-35.8 | `components/app/AppLayout.test.tsx` (componentes)<br>`components/documents/DocumentTemplatesPage.test.tsx` (componentes)<br>`unit/app/access.test.ts` (unit) |
 | CA-35.10 | `components/documents/DocumentTemplatesPage.test.tsx` (componentes) |
 | CA-35.11 | `components/documents/DocumentTemplatesPage.test.tsx` (componentes) |
+
+## HU-36
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-36.1 | `components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes)<br>`unit/documents/buildDocumentTemplatePatch.test.ts` (unit)<br>Backend |
+| CA-36.2 | `components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes)<br>`unit/documents/buildDocumentTemplatePatch.test.ts` (unit)<br>`unit/documents/documentTemplate.schema.test.ts` (unit) |
+| CA-36.3 | `components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes)<br>`unit/documents/documentTemplate.schema.test.ts` (unit) |
+| CA-36.4 | `components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes)<br>`unit/documents/buildDocumentTemplatePatch.test.ts` (unit)<br>`unit/documents/documentTemplate.schema.test.ts` (unit) |
+| CA-36.5 | `components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes)<br>`unit/documents/documentTemplate.schema.test.ts` (unit) |
+| CA-36.6 | `components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes)<br>Backend |
+| CA-36.7 | `components/documents/templateMutations.cache.test.tsx` (componentes)<br>Backend |
+| CA-36.8 | `components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes) |
+| CA-36.9 | Backend |
+| CA-36.10 | `components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes) |
+
+## HU-37
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-37.1 | `components/documents/DocumentTemplatesPage.delete.test.tsx` (componentes) |
+| CA-37.2 | `components/documents/DocumentTemplatesPage.delete.test.tsx` (componentes) |
+| CA-37.3 | `components/documents/templateMutations.cache.test.tsx` (componentes) |
+| CA-37.4 | Backend |
+| CA-37.5 | `components/documents/DocumentTemplatesPage.delete.test.tsx` (componentes)<br>`components/documents/DocumentTemplatesPage.edit.test.tsx` (componentes) |
+| CA-37.6 | Backend |
+| CA-37.7 | `components/documents/DocumentTemplatesPage.delete.test.tsx` (componentes) |
 
 ## HU-38
 
@@ -318,12 +411,51 @@ que corresponde al servidor: el frontend muestra lo que recibe y no lo prueba.
 | CA-42.9 | `unit/app/access.test.ts` (unit) |
 | CA-42.10 | `components/dashboard/HomePage.administrator.test.tsx` (componentes) |
 
+## HU-43
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-43.1 | `components/app/AppLayout.test.tsx` (componentes)<br>`components/dashboard/ReportsPage.test.tsx` (componentes) |
+| CA-43.2 | `components/dashboard/ReportsPage.test.tsx` (componentes)<br>`unit/dashboard/reportPeriod.test.ts` (unit) |
+| CA-43.3 | `components/dashboard/ReportsPage.test.tsx` (componentes) |
+| CA-43.4 | `components/dashboard/ReportsPage.test.tsx` (componentes) |
+| CA-43.5 | Backend |
+| CA-43.6 | `components/dashboard/ReportsPage.test.tsx` (componentes) |
+| CA-43.7 | Backend |
+| CA-43.8 | `components/dashboard/ReportsPage.test.tsx` (componentes) |
+| CA-43.9 | `components/dashboard/ReportsPage.test.tsx` (componentes)<br>Backend |
+| CA-43.10 | Backend |
+| CA-43.11 | Backend |
+| CA-43.12 | `components/dashboard/ReportsPage.test.tsx` (componentes) |
+| CA-43.13 | Backend |
+| CA-43.14 | Backend |
+
 ## HU-48
 
 | Criterio | Dónde se cubre |
 | --- | --- |
 | CA-48.8 | `components/cases/RegisterCasePage.test.tsx` (componentes) |
 
+## HU-49
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-49.1 | `components/legal-params/LegalQualificationsPage.edit.test.tsx` (componentes)<br>`unit/legal-params/buildLegalQualificationPatch.test.ts` (unit) |
+| CA-49.2 | `components/legal-params/LegalQualificationsPage.edit.test.tsx` (componentes) |
+| CA-49.3 | `components/legal-params/LegalQualificationsPage.edit.test.tsx` (componentes)<br>`unit/legal-params/buildLegalQualificationPatch.test.ts` (unit) |
+| CA-49.4 | `components/legal-params/LegalQualificationsPage.edit.test.tsx` (componentes) |
+| CA-49.5 | Backend |
+| CA-49.6 | `components/legal-params/LegalQualificationsPage.edit.test.tsx` (componentes)<br>Backend |
+
+## HU-50
+
+| Criterio | Dónde se cubre |
+| --- | --- |
+| CA-50.1 | `components/legal-params/LegalQualificationsPage.delete.test.tsx` (componentes)<br>Backend |
+| CA-50.2 | `components/legal-params/legalParamsMutations.cache.test.tsx` (componentes) |
+| CA-50.3 | `components/legal-params/LegalQualificationsPage.delete.test.tsx` (componentes)<br>`components/legal-params/legalParamsMutations.cache.test.tsx` (componentes)<br>Backend |
+| CA-50.4 | `components/legal-params/LegalQualificationsPage.delete.test.tsx` (componentes)<br>Backend |
+
 ---
 
-199 criterios citados · 38 sólo del backend.
+286 criterios citados · 59 sólo del backend.

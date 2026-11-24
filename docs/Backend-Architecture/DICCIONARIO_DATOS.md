@@ -150,6 +150,7 @@ erDiagram
         varchar(800) subject_matter
         integer client_id FK
         integer responsible_lawyer_id FK
+        timestamptz orphaned_at
         date start_date
         boolean client_detained
         boolean injunction_granted
@@ -236,8 +237,14 @@ erDiagram
         timestamptz last_version_at
         integer last_version_by_user_id FK
         boolean active
+        boolean trash_pending
         timestamptz created_at
         timestamptz updated_at
+    }
+    template_files_pending_trash {
+        varchar(128) cloud_file_id PK
+        integer template_id FK
+        timestamptz created_at
     }
     document_template_jurisdictions {
         integer template_id PK, FK
@@ -265,6 +272,15 @@ erDiagram
         integer page_count
         integer generated_by_user_id FK
         timestamptz generated_at
+    }
+    case_responsible_changes {
+        serial id PK
+        integer case_id FK
+        integer previous_lawyer_id FK
+        integer new_lawyer_id FK
+        integer changed_by_user_id FK
+        responsible_change_origin origin
+        timestamptz changed_at
     }
     user_folder_access {
         integer user_id PK, FK
@@ -347,9 +363,14 @@ erDiagram
     jurisdictions ||--o{ document_template_files : "carpeta de modelos de"
     cloud_folders ||--o{ document_template_files : "contiene"
     document_templates ||--o{ document_template_copies : "copiado como"
+    document_templates ||--o{ template_files_pending_trash : "dejó sin referencia"
     cases ||--o{ document_template_copies : "recibe"
     cases ||--o{ case_files : "genera"
     users ||--o{ case_files : "genera"
+    cases ||--o{ case_responsible_changes : "cambia de responsable"
+    lawyers |o--o{ case_responsible_changes : "responsable anterior"
+    lawyers |o--o{ case_responsible_changes : "responsable nuevo"
+    users ||--o{ case_responsible_changes : "hace el cambio"
 
     cases ||--o{ sent_notifications : "avisada en"
     procedural_acts |o--o{ sent_notifications : "plazo avisado"
@@ -633,7 +654,7 @@ prescripción.
 | --- | --- | --- | :-: | :-: | --- |
 | `id` | SERIAL (INTEGER) | 4 B | PK | No | Identificador interno de la calificación legal. |
 | `name` | VARCHAR | 255 |  | No | Nombre de la calificación legal (ej.: Robo calificado). Único entre calificaciones activas, sin distinguir mayúsculas. |
-| `prescription_months` | INTEGER | 4 B |  | No | Plazo de prescripción expresado en meses. Mayor o igual a 1. Modificarlo no recalcula las fechas de prescripción ya guardadas en `offenses`. |
+| `prescription_months` | INTEGER | 4 B |  | No | Plazo de prescripción expresado en meses. Mayor o igual a 1. La causa referencia la calificación y no copia el plazo: modificarlo recalcula la prescripción de las causas que la registran desde la siguiente consulta (V6 §3.5, D-08). |
 | `active` | BOOLEAN | 1 B |  | No | `true`: vigente. `false`: baja lógica (RN12). Por defecto `true`. |
 | `created_at` | TIMESTAMPTZ | 8 B |  | No | Fecha y hora de creación. |
 | `updated_at` | TIMESTAMPTZ | 8 B |  | No | Fecha y hora de la última actualización. |
@@ -666,7 +687,8 @@ carpeta en la nube, declaración de prescripción y baja lógica.
 | `counterparty` | VARCHAR | 255 |  | Sí | Contraparte en la causa. Solo en `ADMINISTRATIVE` y `AMPARO`; nulo en `CRIMINAL`. |
 | `subject_matter` | VARCHAR | 800 |  | Sí | Objeto o materia de la causa. |
 | `client_id` | INTEGER | 4 B | FK | No | Cliente que es parte en la causa (→ `clients.id`). |
-| `responsible_lawyer_id` | INTEGER | 4 B | FK | No | Abogado responsable de la causa (→ `lawyers.id`). |
+| `responsible_lawyer_id` | INTEGER | 4 B | FK | Sí | Abogado responsable de la causa (→ `lawyers.id`). Obligatorio al registrarla (RN3, lo exige la API). Nulo solo en una causa huérfana, que quedó sin responsable al darse de baja su abogado (D-143): `CHECK` con `orphaned_at`. |
+| `orphaned_at` | TIMESTAMPTZ | 8 B |  | Sí | Desde cuándo la causa no tiene abogado responsable (D-143). Nulo si lo tiene; obligatorio si `responsible_lawyer_id` es nulo. Se borra al reasignarla. |
 | `start_date` | DATE | 4 B |  | Sí | Fecha de inicio de la causa en sede judicial. Obligatoria si la causa tiene SAC; nula mientras no lo tiene (D-33). |
 | `client_detained` | BOOLEAN | 1 B |  | Sí | Solo `CRIMINAL`: si el cliente está detenido. Nulo en los demás fueros (D-67). |
 | `injunction_granted` | BOOLEAN | 1 B |  | Sí | Solo `AMPARO`: si se otorgó la medida cautelar. |
@@ -742,7 +764,7 @@ fecha del hecho y su fecha de prescripción. Solo las causas del fuero
 | `case_id` | INTEGER | 4 B | PK, FK | No | Causa a la que pertenece el hecho (→ `cases.id`). |
 | `legal_qualification_id` | INTEGER | 4 B | PK, FK | No | Calificación legal del hecho (→ `legal_qualifications.id`). |
 | `offense_date` | DATE | 4 B |  | No | Fecha de comisión del hecho. |
-| `prescription_date` | DATE | 4 B |  | No | Fecha en que prescribe el hecho: inicio del cómputo más los `prescription_months` de la calificación. Al registrar la causa, el inicio es `offense_date`; un acto interruptivo que pasa a ser el más reciente de la causa reinicia el cómputo desde su fecha (RN8, D-49). |
+| `prescription_date` | DATE | 4 B |  | No | Fecha en que prescribe el hecho según los datos del momento en que se guardó la causa (alta o modificación): `offense_date` más los `prescription_months` vigentes entonces. No se actualiza después: ni un acto interruptivo ni un cambio de los meses de la calificación la tocan, así que puede quedar desactualizada. Ninguna lectura la usa: la prescripción se calcula en cada consulta con los meses vigentes y los actos interruptivos de la causa (V6 §4 "Prescripción", D-08, D-113). |
 
 Clave primaria compuesta (`case_id`, `legal_qualification_id`): una
 calificación no se repite en la misma causa. Índices:
@@ -772,7 +794,7 @@ hay una tabla de historial aparte.
 | `deadline_computed_due_date` | DATE | 4 B |  | Sí | Vencimiento calculado por el sistema según los días y el tipo de cómputo. Nulo si el estado no abre plazo. |
 | `deadline_manual_due_date` | DATE | 4 B |  | Sí | Vencimiento ajustado a mano por el abogado. Mayor o igual a `deadline_counts_from`. El vencimiento vigente es este valor o, si es nulo, el calculado. |
 | `registered_by_user_id` | INTEGER | 4 B | FK | No | Usuario que registró el acto (→ `users.id`). |
-| `registered_by_lawyer_id` | INTEGER | 4 B | FK | No | Abogado responsable al momento del registro (→ `lawyers.id`). Si la causa cambia de responsable, el historial conserva quién lo era. |
+| `registered_by_lawyer_id` | INTEGER | 4 B | FK | Sí | Abogado responsable al momento del registro (→ `lawyers.id`). Si la causa cambia de responsable, el historial conserva quién lo era. Nulo si la causa era huérfana y lo registró un administrador (D-143, D-144). |
 | `registered_at` | TIMESTAMPTZ | 8 B |  | No | Fecha y hora de registro. No cambia al modificar el acto. |
 | `last_modified_by_user_id` | INTEGER | 4 B | FK | Sí | Usuario que modificó el acto por última vez (→ `users.id`), HU28, D-98. Nulo si el acto nunca se modificó. |
 | `last_modified_at` | TIMESTAMPTZ | 8 B |  | Sí | Fecha y hora de la última modificación. Se informa junto con `last_modified_by_user_id`, los dos o ninguno, y nunca es anterior a `registered_at`. |
@@ -807,7 +829,7 @@ en el fuero `CRIMINAL`.
 | `act_date` | DATE | 4 B |  | No | Fecha del acto. Si es la más reciente de la causa, desde ella se recalcula la prescripción de los hechos. |
 | `notes` | VARCHAR | 2000 |  | Sí | Observaciones del acto. |
 | `registered_by_user_id` | INTEGER | 4 B | FK | No | Usuario que registró el acto (→ `users.id`). |
-| `registered_by_lawyer_id` | INTEGER | 4 B | FK | No | Abogado responsable al momento del registro (→ `lawyers.id`). |
+| `registered_by_lawyer_id` | INTEGER | 4 B | FK | Sí | Abogado responsable al momento del registro (→ `lawyers.id`). Nulo si la causa era huérfana (D-143, D-144). |
 | `registered_at` | TIMESTAMPTZ | 8 B |  | No | Fecha y hora de registro. |
 
 Índices: `interruptive_acts_case_id_act_date_id_idx` (`case_id`,
@@ -878,13 +900,34 @@ y no tienen filas ahí.
 | `copy_to_new_cases` | BOOLEAN | 1 B |  | No | `true`: se copia a la carpeta de las causas nuevas de sus fueros (HU40). Por defecto `true`. |
 | `last_version_at` | TIMESTAMPTZ | 8 B |  | No | Fecha y hora de la última versión subida. |
 | `last_version_by_user_id` | INTEGER | 4 B | FK | No | Usuario que subió la última versión (→ `users.id`). |
-| `active` | BOOLEAN | 1 B |  | No | `true`: vigente. `false`: baja lógica (RN12). Por defecto `true`. |
+| `active` | BOOLEAN | 1 B |  | No | `true`: vigente. `false`: baja lógica (RN12, HU37). Por defecto `true`. |
+| `trash_pending` | BOOLEAN | 1 B |  | No | `true`: el modelo se dio de baja y sus archivos todavía no se movieron a `/VZ Causas/Papelera` porque Drive no respondió (D-131, HU37). Se pone en `true` al dar de baja y en `false` cuando Drive confirma el movimiento; el proceso diario mueve los que quedaron en `true`. Por defecto `false`. |
 | `created_at` | TIMESTAMPTZ | 8 B |  | No | Fecha y hora de creación. |
 | `updated_at` | TIMESTAMPTZ | 8 B |  | No | Fecha y hora de la última actualización. |
 
 Índices: `document_templates_cloud_file_id_key` (UK) y
 `document_templates_name_active_key`, único parcial sobre `lower(name)`
 entre modelos activos.
+
+#### r bis) Tabla `template_files_pending_trash`
+
+Archivos de un modelo formal que una modificación (HU36, D-125) dejó sin
+referencia y que todavía hay que mover a `/VZ Causas/Papelera`: el archivo
+reemplazado con todas sus copias de las subcarpetas de fuero, la copia de un
+fuero que se quitó y el archivo suelto de un modelo anterior a las subcarpetas.
+
+La fila se escribe en la **misma transacción** que la modificación, así que no se
+pierde si el proceso cae antes de mover el archivo. Se borra cuando Drive confirma
+el movimiento; si Drive no responde queda, y el proceso diario la mueve después
+(D-125). No tiene clave foránea al archivo: ya no es de ningún modelo.
+
+| Atributo | Tipo | Long. | Clave | Nulo | Descripción / valores posibles |
+| --- | --- | --- | :-: | :-: | --- |
+| `cloud_file_id` | VARCHAR | 128 | PK | No | Identificador del archivo en Google Drive. |
+| `template_id` | INTEGER | 4 B | FK | No | Modelo del que era el archivo (→ `document_templates.id`). |
+| `created_at` | TIMESTAMPTZ | 8 B |  | No | Fecha y hora en que se anotó. |
+
+Índices: `template_files_pending_trash_template_id_idx`.
 
 #### s) Tabla `document_template_jurisdictions`
 
@@ -1077,11 +1120,44 @@ objeto JSON). Disparadores: `trg_audit_log_append_only`, que rechaza
 admite borrar dentro de una transacción que active
 `vzcausas.audit_purge`, para la limpieza de los tests.
 
+#### z bis) Tabla `case_responsible_changes`
+
+Cambios de abogado responsable de una causa (HU27, D-147): de quién a
+quién, quién lo hizo y cuándo. Es lo que muestra la línea de vida
+(`GET /cases/{caseId}/timeline`, entrada `RESPONSIBLE_LAWYER_CHANGE`).
+
+La escribe `cases`, en la misma transacción que el cambio, y solo cuando
+el responsable cambia de verdad: con `PATCH /cases/{caseId}` (origen
+`MANUAL`) y con la baja de un abogado (origen `LAWYER_REMOVAL`), sea que
+la causa pase a otro abogado o quede huérfana. Registrar la causa no deja
+fila. Es de solo alta: no se modifica ni se borra (RN12). Solo hacia
+adelante: los cambios anteriores a esta tabla no se guardaron y no pueden
+reconstruirse. El `kind` de la API (`REASSIGNED`, `ORPHANED`,
+`ASSIGNED_FROM_ORPHAN`) no se guarda: lo calcula la aplicación a partir de
+los dos abogados.
+
+| Atributo | Tipo | Long. | Clave | Nulo | Descripción / valores posibles |
+| --- | --- | --- | :-: | :-: | --- |
+| `id` | SERIAL (INTEGER) | 4 B | PK | No | Identificador interno del cambio. |
+| `case_id` | INTEGER | 4 B | FK | No | Causa que cambió de responsable (→ `cases.id`, `ON DELETE RESTRICT`). |
+| `previous_lawyer_id` | INTEGER | 4 B | FK | Sí | Abogado que tenía (→ `lawyers.id`). Nulo si la causa venía huérfana. |
+| `new_lawyer_id` | INTEGER | 4 B | FK | Sí | Abogado que pasa a tener (→ `lawyers.id`). Nulo si la causa quedó huérfana. |
+| `changed_by_user_id` | INTEGER | 4 B | FK | No | Usuario que hizo el cambio (→ `users.id`): en una baja, quien da de baja al abogado; no es necesariamente un abogado. |
+| `origin` | `responsible_change_origin` | — |  | No | `LAWYER_REMOVAL`: lo hizo la baja de un abogado. `MANUAL`: lo hizo un usuario con `PATCH /cases/{caseId}`. |
+| `changed_at` | TIMESTAMPTZ | 8 B |  | No | Instante del cambio. Lo pone la aplicación con el reloj del estudio, no la base. |
+
+Índices: `case_responsible_changes_case_id_changed_at_idx` (`case_id`,
+`changed_at`).
+
+Restricciones: `ck_case_responsible_changes_differs`
+(`previous_lawyer_id IS DISTINCT FROM new_lawyer_id`): nunca los dos
+nulos ni el mismo abogado. Prisma no la expresa; va a mano en la migración.
+
 ## 9.2 Tipos enumerados
 
 Los dominios cerrados se implementan como tipos enumerados de
 PostgreSQL, generados por Prisma a partir de las enumeraciones del
-modelo. Hoy existen ocho:
+modelo. Hoy existen nueve:
 
 | Tipo | Valores posibles | Utilizado en |
 | --- | --- | --- |
@@ -1093,6 +1169,7 @@ modelo. Hoy existen ocho:
 | `template_copy_status` | `COPIED`, `PENDING` | `document_template_copies.status` |
 | `notification_kind` | `DEADLINE_WARNING`, `DEADLINE_DUE_TODAY`, `PRESCRIPTION_ALERT`, `PRESCRIPTION_EXPIRED` | `sent_notifications.kind` |
 | `deadline_kind` | `PROCEDURAL_ACT`, `HARMFUL_ACT` | `sent_notifications.deadline_kind` |
+| `responsible_change_origin` | `LAWYER_REMOVAL`, `MANUAL` | `case_responsible_changes.origin` |
 
 ## 9.3 Correspondencia con el diseño inicial
 

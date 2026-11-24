@@ -8,8 +8,9 @@ import {
   LawyerDashboardQuery,
 } from '../../core/application/ports/lawyer-dashboard.query';
 
-/** The most recent act of a relation: only its date, and only one row. */
+/** The most recent procedural act in force: only its date, and only one row. One given de baja does not count (HU29, D-124). */
 const LAST_ACT = {
+  where: { active: true },
   select: { actDate: true },
   orderBy: [{ actDate: 'desc' as const }, { id: 'desc' as const }],
   take: 1,
@@ -47,33 +48,6 @@ const CASE_SELECT = {
 
 type CaseRow = Prisma.CaseGetPayload<{ select: typeof CASE_SELECT }>;
 
-function toCaseRow(row: CaseRow): DashboardCaseRow {
-  return {
-    caseId: row.id,
-    sacNumber: row.sacNumber,
-    caption: row.caption,
-    jurisdiction: row.jurisdiction.name,
-    // A hand-written state wins; otherwise the state of the table, which is
-    // "Iniciada" for a case that has no act yet.
-    currentStateName: row.currentCustomState ?? row.currentState?.name ?? '',
-    // Same rule as `PrismaCaseRepository`: the manual due date, if adjusted.
-    dueDate: row.currentProceduralAct
-      ? (row.currentProceduralAct.deadlineManualDueDate ?? row.currentProceduralAct.deadlineComputedDueDate)
-      : null,
-    lastProceduralActDate: row.proceduralActs[0]?.actDate ?? null,
-    lastInterruptiveActDate: row.interruptiveActs.at(-1)?.actDate ?? null,
-    interruptiveActDates: row.interruptiveActs.map((act) => act.actDate),
-    offenses: row.offenses.map((offense) => ({
-      legalQualificationId: offense.legalQualification.id,
-      legalQualificationName: offense.legalQualification.name,
-      prescriptionMonths: offense.legalQualification.prescriptionMonths,
-      offenseDate: offense.offenseDate,
-      prescriptionDeclaredOn: offense.prescriptionDeclaredOn,
-    })),
-    responsibleLawyer: row.responsibleLawyer,
-  };
-}
-
 /**
  * Prisma-backed {@link LawyerDashboardQuery} of both dashboards, "Mi día"
  * (HU41) and "Estudio" (HU42).
@@ -104,7 +78,7 @@ export class LawyerDashboardPrismaQuery implements LawyerDashboardQuery {
       select: CASE_SELECT,
       orderBy: { id: 'asc' },
     });
-    return rows.map(toCaseRow);
+    return rows.map(LawyerDashboardPrismaQuery.toCaseRow);
   }
 
   async findActiveLawyers(): Promise<DashboardLawyerRef[]> {
@@ -117,10 +91,43 @@ export class LawyerDashboardPrismaQuery implements LawyerDashboardQuery {
 
   async findAllActiveCases(): Promise<DashboardCaseRow[]> {
     const rows = await this.prisma.db.case.findMany({
-      where: ACTIVE_CASE,
+      // An orphaned case has no lawyer to show: how it counts in the administrator's dashboard is open (C-49).
+      where: { ...ACTIVE_CASE, responsibleLawyerId: { not: null } },
       select: CASE_SELECT,
       orderBy: { id: 'asc' },
     });
-    return rows.map(toCaseRow);
+    return rows.map(LawyerDashboardPrismaQuery.toCaseRow);
+  }
+
+  /** A row of `cases` as the dashboards read it. */
+  private static toCaseRow(row: CaseRow): DashboardCaseRow {
+    // Both queries leave the orphaned cases out (D-143, C-49), so this is a broken filter, not a case to render.
+    if (row.responsibleLawyer === null) {
+      throw new Error(`The case ${row.id} has no responsible lawyer and reached a dashboard.`);
+    }
+    return {
+      caseId: row.id,
+      sacNumber: row.sacNumber,
+      caption: row.caption,
+      jurisdiction: row.jurisdiction.name,
+      // A hand-written state wins; otherwise the state of the table, which is
+      // "Iniciada" for a case that has no act yet.
+      currentStateName: row.currentCustomState ?? row.currentState?.name ?? '',
+      // Same rule as `PrismaCaseRepository`: the manual due date, if adjusted.
+      dueDate: row.currentProceduralAct
+        ? (row.currentProceduralAct.deadlineManualDueDate ?? row.currentProceduralAct.deadlineComputedDueDate)
+        : null,
+      lastProceduralActDate: row.proceduralActs[0]?.actDate ?? null,
+      lastInterruptiveActDate: row.interruptiveActs.at(-1)?.actDate ?? null,
+      interruptiveActDates: row.interruptiveActs.map((act) => act.actDate),
+      offenses: row.offenses.map((offense) => ({
+        legalQualificationId: offense.legalQualification.id,
+        legalQualificationName: offense.legalQualification.name,
+        prescriptionMonths: offense.legalQualification.prescriptionMonths,
+        offenseDate: offense.offenseDate,
+        prescriptionDeclaredOn: offense.prescriptionDeclaredOn,
+      })),
+      responsibleLawyer: row.responsibleLawyer,
+    };
   }
 }

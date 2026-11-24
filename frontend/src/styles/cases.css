@@ -214,6 +214,44 @@
 .vz-check__note { display: block; margin-top: 2px; font-size: 12px; color: var(--vz-faint); }
 .vz-check:has(input:disabled) { cursor: not-allowed; color: var(--vz-muted); }
 
+/* ─────────── causa huérfana ─────────── */
+/* Aviso de una causa sin abogado responsable (D-143), arriba de la barra de
+   prescripción: el texto y, para quien la opera, "Asignar responsable". Sin
+   recuadro ni fondo (pedido del equipo, 22/11/2026): solo el texto. */
+.vz-case-orphan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--vz-warn);
+}
+.vz-case-orphan p { margin: 0; flex: 1 1 260px; }
+
+/* ─────────── causas activas de un cliente ─────────── */
+/* "Eliminar cliente" de un cliente con causas activas (HU11, CA-11.2): una
+   causa por renglón, la carátula entera y el estado debajo. */
+.vz-client-delete__label {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--vz-muted);
+}
+.vz-client-cases { margin: 0; padding: 0; list-style: none; }
+.vz-client-cases__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--vz-border);
+}
+.vz-client-cases__item:last-child { border-bottom: 0; padding-bottom: 0; }
+.vz-client-cases__caption { font-size: 13px; line-height: 1.4; color: var(--vz-ink); }
+.vz-client-cases__state { font-size: 12px; font-weight: 600; color: var(--vz-muted); }
+
 /* ─────────── acciones sobre la causa ─────────── */
 /* "Sobre la causa", al pie del encabezado: acto interruptivo y marcar
    prescripta, sólo en el penal (HU31, HU33). */
@@ -225,6 +263,14 @@
   margin-top: 16px;
   padding-top: 15px;
   border-top: 1px solid var(--vz-border);
+}
+/* Por qué "Marcar prescripta" está deshabilitado (H-53): en su renglón, bajo los botones. */
+.vz-case-actions__note {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--vz-faint);
 }
 .vz-case-actions__label {
   margin-right: 4px;
@@ -253,30 +299,60 @@
 /* ─────────── línea de vida de la causa ─────────── */
 /* Cada movimiento cuelga de una línea vertical, con un punto cuyo color dice
    qué es: plazo abierto (bronce), vencido o de hoy (rojo), acto interruptivo
-   (bronce), pase a prescripta (rojo). */
-.vz-timeline { margin: 0; padding: 0; list-style: none; }
+   (bronce), pase a prescripta (rojo), acto que ya pasó (verde claro), cambio
+   de abogado responsable (verde oscuro). La línea, del mismo verde que los
+   actos que ya pasaron.
+
+   Pelotita y línea salen de la misma referencia (el borde izquierdo del ítem)
+   con medidas enteras: la línea va centrada en la pelotita con
+   (--vz-timeline-dot − --vz-timeline-stroke) / 2 = 6px, sin medios píxeles que
+   el zoom redondee distinto. Cada tramo de línea va del centro de su pelotita
+   al centro de la siguiente: no asoma arriba del primer nodo, no queda hueco
+   antes del último, y la unión entre tramos queda tapada por una pelotita. */
+.vz-timeline {
+  --vz-timeline-past: #8FB98A;
+  --vz-timeline-line: var(--vz-timeline-past);
+  --vz-timeline-responsible: var(--vz-ok);
+  --vz-timeline-dot: 14px;
+  --vz-timeline-stroke: 2px;
+  --vz-timeline-dot-top: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
 .vz-timeline__item {
   position: relative;
-  margin-left: 4px;
-  padding: 0 0 22px 24px;
-  border-left: 1px solid var(--vz-border);
+  padding: 0 0 22px 29px; /* el texto queda donde estaba con el borde de antes */
 }
-.vz-timeline__item:last-child { padding-bottom: 0; border-left-color: transparent; }
+.vz-timeline__item:last-child { padding-bottom: 0; }
 .vz-timeline__item::before {
   content: '';
+  box-sizing: border-box; /* `*` de base.css no alcanza a los ::before: sin esto mide 14px */
   position: absolute;
-  left: -5.5px;
-  top: 4px;
-  width: 10px;
-  height: 10px;
+  z-index: 1;
+  left: 0;
+  top: var(--vz-timeline-dot-top);
+  width: var(--vz-timeline-dot);
+  height: var(--vz-timeline-dot);
   border-radius: 50%;
   background: var(--vz-surface);
   border: 2px solid var(--vz-border-strong);
+}
+.vz-timeline__item:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: calc((var(--vz-timeline-dot) - var(--vz-timeline-stroke)) / 2);
+  width: var(--vz-timeline-stroke);
+  top: calc(var(--vz-timeline-dot-top) + var(--vz-timeline-dot) / 2);
+  bottom: calc(-1 * (var(--vz-timeline-dot-top) + var(--vz-timeline-dot) / 2));
+  background: var(--vz-timeline-line);
 }
 .vz-timeline__item--open::before,
 .vz-timeline__item--interruptive::before { border-color: var(--vz-warn-mark); }
 .vz-timeline__item--overdue::before,
 .vz-timeline__item--prescribed::before { border-color: var(--vz-danger-action); }
+.vz-timeline__item--past::before { border-color: var(--vz-timeline-past); }
+.vz-timeline__item--responsible::before { border-color: var(--vz-timeline-responsible); }
 .vz-timeline__head {
   display: flex;
   justify-content: space-between;
@@ -301,6 +377,8 @@
 .vz-timeline__actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
 .vz-timeline__empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 6px 0; }
 .vz-timeline__empty-title { font-size: 14px; font-weight: 600; }
+/* Por qué no se pueden modificar los actos (sólo el responsable): arriba de la lista. */
+.vz-timeline__note { margin: 0 0 14px; }
 .vz-timeline__empty-text { margin: 0; max-width: 520px; font-size: 13px; line-height: 1.5; color: var(--vz-muted); }
 
 /* ─────────── teléfono ─────────── */
@@ -325,6 +403,8 @@
   /* La fecha del hecho baja a su renglón, con "Quitar" al lado. */
   .vz-picker__main { flex: 1 1 100%; min-width: 0; }
   .vz-picker__date { flex: 1 1 140px; }
+  /* Con el dedo, 34px de alto es poco (H-54). */
+  .vz-picker__date .vz-input { height: 40px; }
 
   .vz-due__date { font-size: 20px; }
 }
@@ -483,6 +563,8 @@
 /* Sin carpeta, vacía o con Drive caído: una línea de texto en lugar de la lista. */
 .vz-docs__note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--vz-muted); }
 .vz-docs__note--error { color: var(--vz-danger); }
+/* El motivo de "Descargar" deshabilitado, arriba de la lista. */
+.vz-docs__reason { margin: 0; padding: 12px var(--vz-panel-pad) 0; }
 
 /* Teléfono: con los dos botones al lado, el nombre quedaba en un par de
    letras. Bajan a su renglón, alineados con el nombre (el recuadro del tipo,
@@ -697,7 +779,7 @@
   min-width: min(280px, 100%);
   margin: auto 0;
 }
-.vz-cover-preview__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #fff; }
+.vz-cover-preview__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--vz-rail-fg-on); }
 .vz-cover-preview__title { font-size: 14px; font-weight: 600; }
 .vz-cover-preview__close {
   flex: 0 0 auto;
@@ -709,7 +791,7 @@
   font: inherit;
   font-size: 13px;
   font-weight: 600;
-  color: #fff;
+  color: var(--vz-rail-fg-on);
   cursor: pointer;
 }
 .vz-cover-preview__close:hover { background: rgba(255, 255, 255, .12); }
@@ -718,7 +800,7 @@
   flex-direction: column;
   aspect-ratio: 595 / 842;
   overflow: hidden;
-  background: #fff;
+  background: var(--vz-surface);
   box-shadow: 0 24px 60px rgba(0, 0, 0, .35);
 }
 .vz-cover-preview__sheet > * { flex: 1; min-height: 0; }
@@ -739,3 +821,8 @@
   .vz-casefile__row-actions .vz-btn { height: 36px; min-width: 40px; }
   .vz-docs__actions .vz-btn { flex: 1 1 auto; height: 36px; }
 }
+
+/* ─────────── listado de causas ─────────── */
+/* El estado procesal del listado parte en dos renglones si hace falta, en
+   lugar de ensanchar su columna a costa de la carátula (H-32). */
+.vz-cases__state .vz-pill { white-space: normal; line-height: 1.3; border-radius: var(--vz-r); }

@@ -123,7 +123,10 @@ export interface StoredCase {
     administrativeRemedyExhaustedOn: string | null;
     courtFeePaid: boolean;
     clientId: number;
-    responsibleLawyerId: number;
+    /** `null` en una causa huérfana: quedó sin responsable al dar de baja a su abogado (D-143). */
+    responsibleLawyerId: number | null;
+    /** ISO 8601: desde cuándo es huérfana. `null` si tiene responsable. */
+    orphanedAt: string | null;
     qualifications: StoredCaseQualification[];
     /** `null` mientras la causa no tiene SAC (D-38). */
     startDate: string | null;
@@ -224,6 +227,32 @@ export interface StoredAct {
     /** La última modificación (V5, HU28). `null` si nunca se modificó. */
     lastModifiedById: number | null;
     lastModifiedAt: string | null;
+    /**
+     * `false` si se anuló (V6, HU29, D-124). Un acto anulado no existe para el
+     * cliente: no se lista, no está en la línea de vida y no cuenta para el
+     * estado de la causa.
+     */
+    active: boolean;
+    /** La anulación: motivo, quién y cuándo. Queda en la auditoría; la API no la devuelve. */
+    annulment: { reason: string | null; byId: number; at: string } | null;
+}
+
+/**
+ * Un cambio de abogado responsable (D-147): una reasignación con `PATCH
+ * /cases/{caseId}`, el reparto de la baja de un abogado o la causa que esa
+ * baja deja huérfana. Solo hacia adelante: no hay historia anterior.
+ */
+export interface StoredResponsibleChange {
+    id: number;
+    caseId: number;
+    /** `null` si la causa era huérfana. */
+    previousLawyerId: number | null;
+    /** `null` si la causa queda huérfana. */
+    newLawyerId: number | null;
+    origin: 'LAWYER_REMOVAL' | 'MANUAL';
+    /** El usuario que hizo el cambio. */
+    changedById: number;
+    changedAt: string;
 }
 
 export interface MockDb {
@@ -237,6 +266,8 @@ export interface MockDb {
     cases: StoredCase[];
     proceduralActs: StoredAct[];
     interruptiveActs: StoredInterruptiveAct[];
+    /** Los cambios de responsable, para la línea de vida (D-147). */
+    responsibleChanges: StoredResponsibleChange[];
     documentTemplates: StoredDocumentTemplate[];
     /** Lo que hay en las carpetas de las causas en Drive (V5 §3.12). */
     documents: StoredDocument[];
@@ -383,6 +414,8 @@ function seedAct(
         registeredAt: `${actDate}T10:00:00-03:00`,
         lastModifiedById: null,
         lastModifiedAt: null,
+        active: true,
+        annulment: null,
     };
 }
 
@@ -432,20 +465,28 @@ function driveFolderName(name: string): string {
  * Dónde queda la carpeta: `/VZ Causas/Causas/{abogado}/{fuero}/{carátula}`
  * (V5 §4, "Carpeta de la causa"), con el abogado responsable como
  * `Apellido, Nombres`, el rótulo del fuero y la carátula. Sigue al responsable
- * y a la carátula vigentes (D-104).
+ * y a la carátula vigentes (D-104). Una causa huérfana va en `Sin asignar`
+ * (D-143): `lawyer` en `null`.
  */
 export function folderPath(input: {
-    lawyer: Pick<Lawyer, 'lastName' | 'firstName'>;
+    lawyer: Pick<Lawyer, 'lastName' | 'firstName'> | null;
     jurisdiction: Jurisdiction;
     caption: string;
 }): string {
-    const lawyer = driveFolderName(`${input.lawyer.lastName}, ${input.lawyer.firstName}`);
+    const lawyer = input.lawyer === null
+        ? UNASSIGNED_FOLDER
+        : driveFolderName(`${input.lawyer.lastName}, ${input.lawyer.firstName}`);
     return `/VZ Causas/Causas/${lawyer}/${JURISDICTION_LABEL[input.jurisdiction]}/${driveFolderName(input.caption)}`;
 }
 
+/** El nivel del abogado de la carpeta de una causa huérfana (V6 §4, "Causa huérfana"). */
+export const UNASSIGNED_FOLDER = 'Sin asignar';
+
 /** Dónde tendría que estar hoy la carpeta de la causa, con su responsable y su carátula vigentes. */
 export function expectedFolderPath(stored: Pick<StoredCase, 'responsibleLawyerId' | 'jurisdiction' | 'caption'>): string {
-    const lawyer = db.lawyers.find((l) => l.id === stored.responsibleLawyerId) ?? { lastName: '', firstName: '' };
+    const lawyer = stored.responsibleLawyerId === null
+        ? null
+        : db.lawyers.find((l) => l.id === stored.responsibleLawyerId) ?? { lastName: '', firstName: '' };
     return folderPath({ lawyer, jurisdiction: stored.jurisdiction, caption: stored.caption });
 }
 
@@ -608,6 +649,9 @@ function initialState(): MockDb {
             courtFeePaid: seed.courtFeePaid ?? false,
             clientId: seed.clientId,
             responsibleLawyerId: seed.responsibleLawyerId,
+            /* Ninguna semilla es huérfana (D-143): se llega dando de baja a un
+               abogado. Los tests que necesitan una la arman sobre la base. */
+            orphanedAt: null,
             qualifications: (seed.qualifications ?? []).map((q) => ({ ...q })),
             // Sin SAC no hay fecha de inicio en sede judicial (D-38).
             startDate: seed.sacNumber === null ? null : resolveSeedDate(seed.startDate, today),
@@ -686,6 +730,8 @@ function initialState(): MockDb {
         cases,
         proceduralActs,
         interruptiveActs,
+        // Los cambios de responsable son sólo hacia adelante (D-147): la semilla no trae.
+        responsibleChanges: [],
         documentTemplates,
         documents,
         caseFileVersions,
@@ -768,6 +814,16 @@ class PersistedSessions extends Map<string, number> {
         this.save();
     }
 
+    /**
+     * Vuelve a leer lo guardado. Otra pestaña emitió o revocó un token: sin
+     * esto, esta pestaña no lo conoce, responde `401` a su propia renovación
+     * y cierra la sesión de las dos (H-31 de `docs/auditoria-front`).
+     */
+    reload(): void {
+        super.clear();
+        for (const [token, userId] of readStoredSessions(this.store)) super.set(token, userId);
+    }
+
     private save(): void {
         // `super(entries)` llama a `set` antes de que exista `store`.
         if (!this.store) return;
@@ -786,27 +842,47 @@ class PersistedSessions extends Map<string, number> {
  * Usa el mismo almacenamiento que el front para su sesión (`localStorage`),
  * así una pestaña nueva también la encuentra.
  */
-export function persistSessions(store: Storage): void {
-    let entries: [string, number][] = [];
+/** Las sesiones guardadas, descartando lo que no tenga la forma esperada. */
+function readStoredSessions(store: Storage): [string, number][] {
     try {
         const parsed: unknown = JSON.parse(store.getItem(SESSIONS_KEY) ?? '[]');
-        if (Array.isArray(parsed)) {
-            entries = parsed.filter(
-                (e): e is [string, number] =>
-                    Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'number',
-            );
-        }
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter(
+            (e): e is [string, number] =>
+                Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'number',
+        );
     } catch {
         // Un valor roto se descarta: hay que volver a entrar, nada más.
+        return [];
     }
+}
+
+/** Que un token nuevo no repita el número de uno ya emitido, acá o en otra pestaña. */
+function skipIssuedNumbers(entries: [string, number][]): void {
+    for (const [token] of entries) {
+        const n = Number(token.split('-').pop());
+        if (Number.isInteger(n) && n > db.issuedTokens) db.issuedTokens = n;
+    }
+}
+
+export function persistSessions(store: Storage): void {
+    const entries = readStoredSessions(store);
 
     sessionStore = store;
     db.sessions = new PersistedSessions(store, entries);
 
-    // Que un token nuevo no repita el número de uno recuperado.
-    for (const [token] of entries) {
-        const n = Number(token.split('-').pop());
-        if (Number.isInteger(n) && n > db.issuedTokens) db.issuedTokens = n;
+    skipIssuedNumbers(entries);
+
+    /* El evento `storage` llega sólo a las otras pestañas: cuando una escribe
+       sus sesiones, las demás se ponen al día. Se lee `db.sessions` en el
+       momento, porque `resetMockDb` lo reemplaza. */
+    if (typeof window !== 'undefined') {
+        window.addEventListener('storage', (event) => {
+            if (event.storageArea !== store || event.key !== SESSIONS_KEY) return;
+            if (!(db.sessions instanceof PersistedSessions)) return;
+            db.sessions.reload();
+            skipIssuedNumbers([...db.sessions.entries()]);
+        });
     }
 }
 
@@ -814,10 +890,15 @@ export function persistSessions(store: Storage): void {
 /* Causas: estado actual, vencimiento y causa activa                   */
 /* ------------------------------------------------------------------ */
 
-/** Los actos de una causa, del más viejo al más nuevo. */
+/**
+ * Los actos vigentes de una causa, del más viejo al más nuevo. Los anulados
+ * (HU29, D-124) no cuentan: de acá salen el listado, la línea de vida, el
+ * estado actual, el vencimiento y los tableros, así que anular un acto los
+ * recalcula a todos (D-99).
+ */
 export function actsOf(caseId: number): StoredAct[] {
     return db.proceduralActs
-        .filter((a) => a.caseId === caseId)
+        .filter((a) => a.caseId === caseId && a.active)
         // A igual fecha de acto, manda el que se registró después.
         .sort((a, b) => a.actDate.localeCompare(b.actDate) || a.id - b.id);
 }
@@ -970,8 +1051,10 @@ export function toLegalQualification(stored: StoredLegalQualification): LegalQua
 
 /** El cliente con las causas activas en las que es cliente. */
 export function toClient(stored: StoredClient): Client {
+    // La baja queda en la auditoría: la API no la devuelve.
+    const { deactivation: _deactivation, ...client } = stored;
     return {
-        ...stored,
+        ...client,
         activeCases: activeCases().filter((c) => c.clientId === stored.id).length,
     };
 }
@@ -1190,8 +1273,9 @@ function currentStateOf(caseId: number): CurrentState {
 
 /** La causa tal como la define el contrato, con todo lo embebido y lo calculado. */
 export function toCase(stored: StoredCase): Case {
+    // `null` en una causa huérfana (D-143); si no, el abogado tiene que existir.
     const lawyer = embedLawyer(stored.responsibleLawyerId);
-    if (!lawyer) {
+    if (stored.responsibleLawyerId !== null && !lawyer) {
         throw new Error(`[mock] La causa ${stored.id} apunta al abogado ${stored.responsibleLawyerId}, que no existe.`);
     }
 
@@ -1222,6 +1306,7 @@ export function toCase(stored: StoredCase): Case {
         courtFeePaid: stored.courtFeePaid,
         client: embedClient(stored.clientId),
         responsibleLawyer: lawyer,
+        orphanedAt: stored.orphanedAt,
         legalQualifications,
         prescription: prescriptionOf(stored, legalQualifications),
         prescriptionDeclaration: stored.prescriptionDeclaration

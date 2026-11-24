@@ -1,6 +1,7 @@
 import {
   CannotDeclarePrescriptionError,
   CaseInTerminalStateError,
+  CaseNotFoundError,
   LegalQualificationAlreadyPrescribedError,
   LegalQualificationNotInCaseError,
   NotResponsibleLawyerError,
@@ -10,6 +11,7 @@ import { DayType } from '../../value-objects/deadline/day-type';
 import { Deadline } from '../../value-objects/deadline/deadline.vo';
 import {
   aCase,
+  anOrphanedCase,
   aCaseInState,
   anAct,
   anActor,
@@ -28,7 +30,7 @@ import {
   TODAY,
   validationDetailsOf,
 } from '../../../test-support/case-fixtures';
-import { CaseDeactivation } from '../../value-objects/case/case-deactivation.vo';
+import { Deactivation } from '@shared/domain/deactivation.vo';
 import { JurisdictionCode } from '../../value-objects/case/jurisdiction-code';
 import { ProceduralRole } from '../../value-objects/case/procedural-role';
 import {
@@ -38,7 +40,7 @@ import {
   RegisterProceduralActInput,
   TargetStateChoice,
 } from './case.entity';
-import { CriminalCase } from './criminal-case.entity';
+import { CriminalCase, CriminalCaseProps } from './criminal-case.entity';
 import { ProceduralAct } from '../procedural-act.entity';
 
 const LATER = new Date('2026-10-06T18:00:00.000Z');
@@ -90,6 +92,24 @@ describe('Case', () => {
       const withoutFile = anActor({ roleNames: ['LAWYER', 'ADMINISTRATOR'], lawyerId: null });
 
       expect(() => aCase().assertCanRegisterActs(withoutFile)).toThrow(NotResponsibleLawyerError);
+    });
+
+    // D-143: sin responsable no hay con quién comparar; solo el administrador opera los actos.
+    it('en una huérfana lo permite al administrador, con o sin ficha de abogado', () => {
+      const orphan = anOrphanedCase();
+
+      expect(() => orphan.assertCanRegisterActs(anActor({ roleNames: ['ADMINISTRATOR'], lawyerId: null }))).not.toThrow();
+      expect(() => orphan.assertCanRegisterActs(anActor({ roleNames: ['ADMINISTRATOR'] }))).not.toThrow();
+    });
+
+    it('en una huérfana lo deniega a cualquier abogado y a la secretaría', () => {
+      const orphan = anOrphanedCase();
+
+      expect(() => orphan.assertCanRegisterActs(anActor())).toThrow(NotResponsibleLawyerError);
+      expect(() => orphan.assertCanRegisterActs(anActor({ lawyerId: 99 }))).toThrow(NotResponsibleLawyerError);
+      expect(() => orphan.assertCanRegisterActs(anActor({ roleNames: ['SECRETARY'], lawyerId: null }))).toThrow(
+        NotResponsibleLawyerError,
+      );
     });
 
     it('lo permite a quien es abogado y administrador a la vez, si es el responsable', () => {
@@ -839,7 +859,7 @@ describe('Case', () => {
   describe('deactivate (HU21)', () => {
     const LATER_NOW = new Date('2026-10-06T19:00:00.000Z');
     const aDeactivation = (reason: string | null = 'Causa duplicada.') =>
-      CaseDeactivation.create({ reason }, { deactivatedByUserId: 9, deactivatedAt: LATER_NOW });
+      Deactivation.create({ reason }, { deactivatedByUserId: 9, deactivatedAt: LATER_NOW });
 
     it('deja de estar vigente y guarda quién, cuándo y por qué (CA-21.1, CA-21.3)', () => {
       const target = aCase();
@@ -884,6 +904,26 @@ describe('Case', () => {
 
       expect(() => target.deactivate(aDeactivation('Otra'))).toThrow('was already given de baja');
       expect(target.deactivation?.reason).toBe('Causa duplicada.');
+    });
+
+    it('una causa dada de baja trae su registro de baja y una vigente no: la misma regla que ck_cases_deactivation_coherent', () => {
+      const props = (aCase() as unknown as { props: CriminalCaseProps }).props;
+
+      expect(() => CriminalCase.hydrate({ ...props, active: false, deactivation: null })).toThrow('must carry its deactivation');
+      expect(() => CriminalCase.hydrate({ ...props, active: true, deactivation: aDeactivation() })).toThrow('must carry its deactivation');
+    });
+  });
+
+  describe('assertInForce (D-97)', () => {
+    it('una causa vigente pasa', () => {
+      expect(() => aCase().assertInForce()).not.toThrow();
+    });
+
+    it('una causa dada de baja no existe para el cliente: CASE_NOT_FOUND (CA-19.14, CA-21.5)', () => {
+      const target = aCase();
+      target.deactivate(Deactivation.create({ reason: null }, { deactivatedByUserId: 9, deactivatedAt: NOW }));
+
+      expect(() => target.assertInForce()).toThrow(CaseNotFoundError);
     });
   });
 });

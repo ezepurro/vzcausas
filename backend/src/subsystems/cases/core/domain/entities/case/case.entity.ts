@@ -3,13 +3,17 @@ import { ValidationError } from '@shared/domain/domain-error';
 import {
   CannotDeclarePrescriptionError,
   CaseInTerminalStateError,
+  CannotOrphanCaseError,
+  CannotReassignCaseError,
+  CaseNotFoundError,
   EmptyCaseUpdateError,
   NotResponsibleLawyerError,
   PrescriptionNotApplicableError,
 } from '../../errors/case.errors';
 import { CaseDataRules, FieldErrors } from '../../rules/case-data-rules';
 import { CaseChangeSet } from '../../value-objects/case/case-change-set.vo';
-import { CaseDeactivation } from '../../value-objects/case/case-deactivation.vo';
+import { ClientCaptionName } from '../../value-objects/case/client-caption-name.vo';
+import { Deactivation } from '@shared/domain/deactivation.vo';
 import { isRoleAllowedIn } from '../../value-objects/case/procedural-role';
 import { CASE_FIELDS, CaseChanges, CaseField, CaseModificationContext, PendingChanges } from './case-changes';
 import { ProceduralStateRef } from '../../ports/case/legal-parameters-lookup.port';
@@ -128,6 +132,17 @@ export interface RecalculateCurrentActInput {
   now: Date;
 }
 
+/** What {@link Case.deactivateProceduralAct} needs to apply D-14 after an act is given de baja (HU29, D-124). */
+export interface DeactivateProceduralActInput {
+  deactivated: ProceduralAct;
+  // The most recent act of the case still in force, without the one given de baja; `null` if none is left.
+  latestRemaining: ProceduralAct | null;
+  latestRemainingTerminal: boolean;
+  // "Iniciada" of the case's jurisdiction, where it goes back to when no act is left.
+  initialState: ProceduralStateRef | null;
+  now: Date;
+}
+
 export interface RegisterProceduralActOutcome {
   act: ProceduralAct;
   // `false` when the act is older than the current one: it is on record but does not move the case (CA-26.10).
@@ -144,7 +159,9 @@ export interface CaseProps {
   proceduralRole: ProceduralRole;
   instructor: Instructor;
   clientId: number;
-  responsibleLawyerId: number;
+  // `null` while the case is orphaned (D-143): then `orphanedAt` is set, and the other way round.
+  responsibleLawyerId: number | null;
+  orphanedAt: Date | null;
   // Only a case with a SAC number has one: it is when it started in court.
   startDate: Date | null;
   // Whether the court fee was paid (RN10, D-67). In the three jurisdictions.
@@ -159,8 +176,8 @@ export interface CaseProps {
   currentStateTerminal: boolean;
   proceduralActs: ProceduralAct[];
   active: boolean;
-  // Who gave the case de baja, when and why (HU21). Absent or `null` while it is in force.
-  deactivation?: CaseDeactivation | null;
+  // Who gave the case de baja, when and why (HU21). `null` while it is in force.
+  deactivation: Deactivation | null;
   createdByUserId: number;
   createdAt: Date;
   updatedAt: Date;
@@ -173,7 +190,18 @@ export interface CaseProps {
  * One subclass per jurisdiction; all of them are stored in the `cases` table.
  */
 export abstract class Case {
-  protected constructor(protected readonly props: CaseProps) {}
+  /**
+   * A case given de baja carries the record of its baja and one in force does
+   * not (RN12, HU21): the same rule as `ck_cases_deactivation_coherent`.
+   */
+  protected constructor(protected readonly props: CaseProps) {
+    if (props.active === (props.deactivation !== null)) {
+      throw new Error(`The case ${props.id} must carry its deactivation exactly when it is given de baja.`);
+    }
+    if ((props.responsibleLawyerId === null) !== (props.orphanedAt !== null)) {
+      throw new Error(`The case ${props.id} must carry its orphaned date exactly when it has no responsible lawyer.`);
+    }
+  }
 
   /** The jurisdiction this kind of case belongs to. */
   abstract get jurisdictionCode(): JurisdictionCode;
@@ -247,13 +275,72 @@ export abstract class Case {
    * A case already given de baja does not exist for the client, so the use case
    * answers 404 before getting here; reaching it twice is a programming error.
    */
-  deactivate(deactivation: CaseDeactivation): void {
+  deactivate(deactivation: Deactivation): void {
     if (!this.props.active) {
       throw new Error(`The case ${this.props.id} was already given de baja.`);
     }
     this.props.active = false;
     this.props.deactivation = deactivation;
     this.props.updatedAt = deactivation.deactivatedAt;
+  }
+
+  /**
+   * HU15 — the responsible lawyer is given de baja and the administrator leaves the case
+   * "Sin asignar" (D-143): the case stays in force, with its state and deadlines untouched,
+   * and waits for a new lawyer (`PATCH /cases/{caseId}` clears `orphanedAt`).
+   *
+   * @throws CannotOrphanCaseError the case was given de baja or is already orphaned.
+   */
+  leaveWithoutResponsible(now: Date): void {
+    if (!this.props.active || this.props.responsibleLawyerId === null) {
+      throw new CannotOrphanCaseError(this.props.id);
+    }
+    this.props.responsibleLawyerId = null;
+    this.props.orphanedAt = now;
+    this.props.updatedAt = now;
+  }
+
+  /**
+   * HU15 — the responsible lawyer is given de baja and the administrator hands the case
+   * to another one: the same change of responsible that `PATCH /cases/{caseId}` makes,
+   * without the rest of the modification. If the case was orphaned it stops being so.
+   * Which lawyer is a valid target is the caller's to check.
+   *
+   * @throws CannotReassignCaseError the case was given de baja.
+   */
+  reassignTo(lawyerId: number, now: Date): void {
+    if (!this.props.active) {
+      throw new CannotReassignCaseError(this.props.id);
+    }
+    this.props.responsibleLawyerId = lawyerId;
+    this.props.orphanedAt = null;
+    this.props.updatedAt = now;
+  }
+
+  /**
+   * HU10 — the client changed name (D-121, D-130): a caption that begins with
+   * the old name in the form `APELLIDO, Nombres` begins with the new one, and
+   * the rest stays as it was.
+   *
+   * Any jurisdiction and any state, terminal ones included (CA-10.9): the
+   * caption is a datum of the case, not an act. Left as it was: a caption
+   * written another way (corrected with `PATCH /cases/{caseId}`) and one that
+   * would pass {@link CaseDataRules.MAX_LENGTH} with the new name — the client's
+   * change is saved anyway. Which cases are in force is the caller's to decide.
+   *
+   * @returns whether the caption changed.
+   */
+  followClientRename(previous: ClientCaptionName, next: ClientCaptionName, now: Date): boolean {
+    if (!previous.beginsAt(this.props.caption) || previous.equals(next)) {
+      return false;
+    }
+    const caption = previous.replacedBy(next, this.props.caption);
+    if (caption.length > CaseDataRules.MAX_LENGTH.caption || caption === this.props.caption) {
+      return false;
+    }
+    this.props.caption = caption;
+    this.props.updatedAt = now;
+    return true;
   }
 
   /**
@@ -407,6 +494,8 @@ export abstract class Case {
       if (sent('responsibleLawyerId')) {
         Case.track(changed, 'responsibleLawyerId', props.responsibleLawyerId, changes.responsibleLawyerId, () => {
           props.responsibleLawyerId = changes.responsibleLawyerId!;
+          // Reassigning an orphan makes it a case with a lawyer again (D-143).
+          props.orphanedAt = null;
         });
       }
       if (sent('proceduralRole')) {
@@ -450,6 +539,7 @@ export abstract class Case {
       instructor: { ...props.instructor },
       clientId: props.clientId,
       responsibleLawyerId: props.responsibleLawyerId,
+      orphanedAt: props.orphanedAt,
       startDate: props.startDate,
       courtFeePaid: props.courtFeePaid,
       currentStateId: props.currentStateId,
@@ -487,12 +577,20 @@ export abstract class Case {
    * Only the responsible lawyer of the case registers its acts (D-30): the
    * user must have the lawyer role and be the lawyer assigned to this case.
    * Not even an administrator may do it for a case that is not theirs.
+   * The one exception is an orphaned case, which has no responsible lawyer to
+   * compare with: its acts are the administrator's alone (D-143, D-144).
    *
    * The same rule governs interruptive acts (HU31, D-50); `message` lets that
    * story word the refusal as its contract does. Omitted, it is HU26's.
    * @throws NotResponsibleLawyerError
    */
   assertCanRegisterActs(actor: AuthenticatedUser, message?: string): void {
+    if (this.props.responsibleLawyerId === null) {
+      if (!actor.roleNames.includes(ADMINISTRATOR_ROLE)) {
+        throw new NotResponsibleLawyerError(message);
+      }
+      return;
+    }
     if (!this.isResponsibleLawyer(actor)) {
       throw new NotResponsibleLawyerError(message);
     }
@@ -679,6 +777,23 @@ export abstract class Case {
   assertActsCanBeModified(): void {}
 
   /**
+   * HU29 — only the **current** responsible lawyer gives the acts of the case de
+   * baja (CA-29.7), with the same rule as registering them (D-30): not an
+   * administrator, not another lawyer.
+   * @throws NotResponsibleLawyerError
+   */
+  assertCanDeactivateActs(actor: AuthenticatedUser): void {
+    this.assertCanRegisterActs(actor, NotResponsibleLawyerError.FOR_DEACTIVATING_ACTS);
+  }
+
+  /**
+   * HU29 — whether an act of the case can still be given de baja. Any case can,
+   * terminal or not (CA-29.5); `CriminalCase` refuses it once prescribed (CA-29.8).
+   * @throws CaseInTerminalStateError
+   */
+  assertActsCanBeDeactivated(): void {}
+
+  /**
    * HU28 — validates a change of one of its acts against the act as it would end
    * up, reporting every problem at once (CA-28.3), and decides which term it
    * takes: the table's of today if the state changes, the copied one if not (D-98).
@@ -759,12 +874,46 @@ export abstract class Case {
         (latestOther.actDate.getTime() === modified.actDate.getTime() && latestOther.id > modified.id));
     const governing = otherIsNewer ? latestOther : modified;
 
-    this.props.currentStateId = governing.proceduralStateId;
-    this.props.currentCustomState = governing.customState;
-    this.props.currentProceduralActId = governing.id;
-    this.props.currentStateTerminal = otherIsNewer ? input.latestOtherTerminal : input.modifiedTerminal;
-    this.props.proceduralActs = [governing];
+    this.enterStateOf(governing, otherIsNewer ? input.latestOtherTerminal : input.modifiedTerminal, input.now);
+  }
+
+  /**
+   * HU29 — after an act is given de baja the case is in the state of the most
+   * recent act still in force (D-14, D-124), with that act's term even if it
+   * already expired (CA-29.4). Giving de baja the act that closed the case
+   * reopens it (CA-29.5). With no act left, the case goes back to "Iniciada"
+   * (CA-29.3): no current act and no term, and an amparo's harmful-act term
+   * runs again, since it only exists in that state.
+   *
+   * An act older than the current one does not move the case (CA-29.6).
+   */
+  deactivateProceduralAct(input: DeactivateProceduralActInput): void {
+    if (input.deactivated.id !== this.props.currentProceduralActId) {
+      return;
+    }
+    if (input.latestRemaining !== null) {
+      this.enterStateOf(input.latestRemaining, input.latestRemainingTerminal, input.now);
+      return;
+    }
+    if (input.initialState === null) {
+      throw new Error(`The case ${this.props.id} has no initial state to go back to.`);
+    }
+    this.props.currentStateId = input.initialState.id;
+    this.props.currentCustomState = null;
+    this.props.currentProceduralActId = null;
+    this.props.currentStateTerminal = input.initialState.terminal;
+    this.props.proceduralActs = [];
     this.props.updatedAt = input.now;
+  }
+
+  /** The case moves to the state of `act`, which becomes its current act (D-14). */
+  private enterStateOf(act: ProceduralAct, terminal: boolean, now: Date): void {
+    this.props.currentStateId = act.proceduralStateId;
+    this.props.currentCustomState = act.customState;
+    this.props.currentProceduralActId = act.id;
+    this.props.currentStateTerminal = terminal;
+    this.props.proceduralActs = [act];
+    this.props.updatedAt = now;
   }
 
   /** The act that led the case to its current state, or `null` while it is in the initial state. */
@@ -812,8 +961,12 @@ export abstract class Case {
     return this.props.clientId;
   }
 
-  get responsibleLawyerId(): number {
+  get responsibleLawyerId(): number | null {
     return this.props.responsibleLawyerId;
+  }
+
+  get orphanedAt(): Date | null {
+    return this.props.orphanedAt;
   }
 
   get startDate(): Date | null {
@@ -845,9 +998,21 @@ export abstract class Case {
     return this.props.active;
   }
 
+  /**
+   * D-97: for the client a case given de baja does not exist (contract §4,
+   * Bajas). Every use case that reaches a case by its id answers the same 404
+   * whether it never existed or was given de baja.
+   * @throws CaseNotFoundError
+   */
+  assertInForce(): void {
+    if (!this.props.active) {
+      throw new CaseNotFoundError();
+    }
+  }
+
   /** The record of the baja; `null` while the case is in force. */
-  get deactivation(): CaseDeactivation | null {
-    return this.props.deactivation ?? null;
+  get deactivation(): Deactivation | null {
+    return this.props.deactivation;
   }
 
   get createdByUserId(): number {

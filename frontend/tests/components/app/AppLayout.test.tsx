@@ -18,7 +18,7 @@ const DAILY_WORK = ['Inicio', 'Causas', 'Clientes', 'Modelos']
 const NOT_FOR_SECRETARY = ['Inicio', 'Modelos']
 /** Lo que la matriz de permisos abre a los tres perfiles (V3 §4, D-39). */
 const SHARED_ADMINISTRATION = ['Abogados', 'Estados y plazos', 'Calificaciones legales']
-/** Lo que sigue siendo sólo del Administrador. */
+/** Lo que sigue siendo sólo del Administrador. Reportes, desde HU43 (CA-43.1). */
 const ADMINISTRATOR_ONLY = ['Usuarios', 'Reportes']
 const ADMINISTRATION = [...SHARED_ADMINISTRATION, ...ADMINISTRATOR_ONLY]
 
@@ -28,7 +28,7 @@ function rail() {
 }
 
 function railItem(label: string) {
-    return rail().queryByRole('button', { name: label })
+    return rail().queryByRole('link', { name: label })
 }
 
 describe('AppLayout', () => {

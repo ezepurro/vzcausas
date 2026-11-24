@@ -1,13 +1,20 @@
 import { AuditEntry, AuditTrailPort } from '@shared/domain/audit-trail.port';
+import { Deactivation } from '@shared/domain/deactivation.vo';
 import { ClockPort } from '@shared/domain/clock.port';
 import { TransactionManagerPort } from '@shared/domain/transaction-manager.port';
 import { Case } from '../domain/entities/case/case.entity';
 import { CaseSnapshot } from '../domain/entities/case/case-snapshot';
+import { CaseResponsibleChange } from '../domain/entities/case-responsible-change.entity';
 import { InterruptiveAct } from '../domain/entities/interruptive-act.entity';
 import { ProceduralAct } from '../domain/entities/procedural-act.entity';
+import { CaseResponsibleChangeRepository } from '../domain/ports/responsible-change/case-responsible-change.repository';
 import { DeadlineCalculatorPort } from '../domain/ports/procedural-act/deadline-calculator.port';
 import { CaseDueDateKey, CaseListItem, CaseRepository, CaseSearchFilters } from '../domain/ports/case/case.repository';
-import { InterruptiveActPage, InterruptiveActRepository } from '../domain/ports/interruptive-act/interruptive-act.repository';
+import {
+  InterruptiveActPage,
+  InterruptiveActRepository,
+  InterruptiveActView,
+} from '../domain/ports/interruptive-act/interruptive-act.repository';
 import { ProceduralActPage, ProceduralActRepository, ProceduralActView } from '../domain/ports/procedural-act/procedural-act.repository';
 import {
   LegalParametersLookupPort,
@@ -53,6 +60,22 @@ export abstract class UnusedCaseRepository implements CaseRepository {
 
   async saveModification(_modifiedCase: Case): Promise<void> {
     throw new Error('Este spec no usa saveModification de CaseRepository.');
+  }
+
+  async countInForceByResponsibleLawyer(_lawyerId: number): Promise<number> {
+    throw new Error('Este spec no usa countInForceByResponsibleLawyer de CaseRepository.');
+  }
+
+  async findActiveIdsByResponsibleLawyer(_lawyerId: number): Promise<number[]> {
+    throw new Error('Este spec no usa findActiveIdsByResponsibleLawyer de CaseRepository.');
+  }
+
+  async findActiveByClientId(_clientId: number): Promise<Case[]> {
+    throw new Error('Este spec no usa findActiveByClientId de CaseRepository.');
+  }
+
+  async saveCaption(_updatedCase: Case): Promise<void> {
+    throw new Error('Este spec no usa saveCaption de CaseRepository.');
   }
 
   async findById(_id: number): Promise<Case | null> {
@@ -134,6 +157,10 @@ export abstract class UnusedProceduralActRepository implements ProceduralActRepo
     throw new Error('Este spec no usa saveModification de ProceduralActRepository.');
   }
 
+  async saveDeactivation(_caseId: number, _actId: number, _deactivation: Deactivation): Promise<boolean> {
+    throw new Error('Este spec no usa saveDeactivation de ProceduralActRepository.');
+  }
+
   async findLatestInCaseExcept(_caseId: number, _exceptActId: number): Promise<ProceduralAct | null> {
     throw new Error('Este spec no usa findLatestInCaseExcept de ProceduralActRepository.');
   }
@@ -147,6 +174,10 @@ export abstract class UnusedInterruptiveActRepository implements InterruptiveAct
 
   async save(_act: InterruptiveAct): Promise<void> {
     throw new Error('Este spec no usa save de InterruptiveActRepository.');
+  }
+
+  async findViewById(_id: number): Promise<InterruptiveActView | null> {
+    throw new Error('Este spec no usa findViewById de InterruptiveActRepository.');
   }
 
   async caseExists(_caseId: number): Promise<boolean> {
@@ -259,6 +290,17 @@ export class FakeCaseRepository extends UnusedCaseRepository {
     return this.saved.find((saved) => saved.id === id) ?? null;
   }
 
+  async findActiveByClientId(clientId: number): Promise<Case[]> {
+    return this.saved.filter((saved) => saved.clientId === clientId && saved.active);
+  }
+
+  /** The `[caseId, caption]` that `saveCaption` wrote, in order (HU10). */
+  readonly captionsSaved: Array<[number, string]> = [];
+
+  async saveCaption(updatedCase: Case): Promise<void> {
+    this.captionsSaved.push([updatedCase.id, updatedCase.caption]);
+  }
+
   async findCurrentState(caseId: number): Promise<ProceduralStateRef> {
     const stored = this.saved.find((saved) => saved.id === caseId);
     const state = this.states.find((candidate) => candidate.id === stored?.currentStateId);
@@ -332,6 +374,19 @@ export class FakeProceduralActRepository extends UnusedProceduralActRepository {
   async findLatestInCaseExcept(_caseId: number, _exceptActId: number): Promise<ProceduralAct | null> {
     return this.latestOther;
   }
+
+  /** What `saveDeactivation` received, in order (HU29). */
+  readonly deactivations: { caseId: number; actId: number; deactivation: Deactivation }[] = [];
+  /** When `true`, `saveDeactivation` answers as if another request gave the act de baja first. */
+  alreadyDeactivatedOnSave = false;
+
+  async saveDeactivation(caseId: number, actId: number, deactivation: Deactivation): Promise<boolean> {
+    if (this.alreadyDeactivatedOnSave) {
+      return false;
+    }
+    this.deactivations.push({ caseId, actId, deactivation });
+    return true;
+  }
 }
 
 /**
@@ -345,6 +400,15 @@ export class FakeTransactionManager implements TransactionManagerPort {
   async runInTransaction<T>(work: () => Promise<T>): Promise<T> {
     this.calls++;
     return work();
+  }
+}
+
+/** Collects the changes of responsible that were recorded (HU27, D-147). */
+export class FakeCaseResponsibleChangeRepository implements CaseResponsibleChangeRepository {
+  readonly saved: CaseResponsibleChange[] = [];
+
+  async save(change: CaseResponsibleChange): Promise<void> {
+    this.saved.push(change);
   }
 }
 

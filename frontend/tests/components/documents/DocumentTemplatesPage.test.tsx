@@ -210,6 +210,30 @@ describe('DocumentTemplatesPage', () => {
             expect(db.documentTemplates).toHaveLength(before)
         })
 
+        /* `documents/CAMBIOS.md`: con el nombre vacío, elegir el archivo lo
+           propone sin `.docx`; otro archivo lo cambia mientras no lo editen. */
+        it('elegir el archivo propone el nombre del modelo y lo cambia con otro archivo', async () => {
+            const { user } = renderPage()
+            const dialog = await openCreate(user)
+            const name = within(dialog).getByLabelText(/^nombre del modelo/i)
+            const input = within(dialog).getByLabelText(/^archivo del modelo/i)
+
+            await user.upload(input, new File(['contenido'], 'Poder general.docx', { type: DOCX }))
+            expect(name).toHaveValue('Poder general')
+
+            await user.upload(input, new File(['contenido'], 'Poder especial.docx', { type: DOCX }))
+            expect(name).toHaveValue('Poder especial')
+        })
+
+        it('si ya escribió el nombre, elegir el archivo no lo pisa', async () => {
+            const { user } = renderPage()
+            const dialog = await openCreate(user)
+
+            await fillCreate(user, dialog, 'Recurso de queja por denegación', 'queja.docx')
+
+            expect(within(dialog).getByLabelText(/^nombre del modelo/i)).toHaveValue('Recurso de queja por denegación')
+        })
+
         // CA-34.9: el nombre repetido se marca en su campo.
         it('un nombre que ya existe se marca en el campo', async () => {
             const { user } = renderPage()

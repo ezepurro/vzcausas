@@ -11,6 +11,16 @@ la revisión de V5 del 05/11/2026 (matrícula opcional y documento del cliente)
 y la del 06/11/2026 (dirección y teléfono del cliente obligatorios, D-109):
 ver [Revisión de V5 del 05/11/2026](#revisión-de-v5-del-05112026).
 
+**09/11/2026: contrato V6 (Sprint 5).** El contrato vigente pasa a ser
+`API_CONTRACT_V6.md`, la última versión. Suma lo del Sprint 5: ver
+[Sprint 5](#sprint-5--qué-trae-v6). **Al 14/11/2026 están hechas todas las
+historias del Sprint 5: HU10, HU11, HU15, HU29, HU36, HU37, HU43, HU49 y
+HU50** (modificar y dar de baja un cliente, un modelo formal y una calificación
+legal, dar de baja un abogado, anular un acto procesal y el reporte mensual),
+con sus mocks y sus tests en verde. El código hecho antes que seguía una regla
+que V6 cambia ya está ajustado: ver
+[Cambios de V6 sobre lo que ya estaba hecho](#cambios-de-v6-sobre-lo-que-ya-estaba-hecho).
+
 ## Antes de escribir código, leé
 
 1. `docs/Frontend-Architecture/ESTRUCTURA.md` — el mapa general, las tres reglas entre
@@ -19,16 +29,20 @@ ver [Revisión de V5 del 05/11/2026](#revisión-de-v5-del-05112026).
    cliente HTTP y `ApiError`. Tiene la tabla "Si necesitás X, usá Y" y su propia
    guía para Claude al final.
 3. `frontend/src/shared/mocks/README.md` — **antes de escribir cualquier
-   llamada a la API**. El mock implementa V5 entero (revisión del 05/11/2026).
+   llamada a la API**. El mock implementa V5 entero (revisión del 05/11/2026);
+   del Sprint 5 (V6) tiene `PATCH` y `DELETE` de `/clients/{clientId}` y
+   de `/document-templates/{templateId}`, `DELETE` de
+   `/cases/{caseId}/procedural-acts/{actId}`, `DELETE /lawyers/{lawyerId}`
+   con `reassignments`, y `GET /reports/monthly` y `/reports/monthly/file`.
    Ahí están los usuarios de prueba y qué puede cada perfil, qué causa semilla
    sirve para probar cada regla, cómo disparar cada error y cómo agregar un
    endpoint. El resumen está en [Los mocks](#los-mocks), más abajo.
-4. `docs/Api-Contract/API_CONTRACT_V5.md` — la fuente de verdad del backend.
-   Es autocontenido: trae lo de los Sprints 1 a 3 que sigue vigente y lo nuevo
-   del Sprint 4. **Última revisión: 08/11/2026** (D-110, D-111, D-112 y D-113). Las decisiones (D-xx), los
-   puntos abiertos (C-xx) y lo que queda fuera del contrato están en
-   `docs/Api-Contract/DECISIONES.md`. V2, V3 y V4 quedan como registro: ninguno
-   es referencia vigente. Si un documento y el contrato no coinciden, manda el
+4. `docs/Api-Contract/API_CONTRACT_V6.md` — la fuente de verdad del backend,
+   **última versión** (09/11/2026). Es autocontenido: trae todo lo de V5, sin
+   cambios, y lo nuevo del Sprint 5, marcado **(V6)**. Los puntos abiertos
+   (C-xx) están en su §7, "Aspectos por definir". Las decisiones (D-xx) y lo que
+   queda fuera del contrato están en `docs/Api-Contract/DECISIONES.md`. V2, V3,
+   V4 y V5 quedan como registro: ninguno es referencia vigente. Si un documento y el contrato no coinciden, manda el
    contrato. La otra fuente de verdad es el prototipo (`docs/prototypes/`): de
    ahí salen las pantallas y sus textos. Lo que el prototipo muestra y el
    contrato deja fuera (`DECISIONES.md` §3) no se programa.
@@ -41,30 +55,31 @@ ver [Revisión de V5 del 05/11/2026](#revisión-de-v5-del-05112026).
 ## Reglas que no se negocian
 
 - **No inventes endpoints.** Si lo que te piden necesita un endpoint que no está
-  en el contrato, frená y preguntá. V5 cubre `auth`, `users`, `lawyers`,
-  `procedural-states`, `legal-qualifications`, `clients`, `cases` (con su
-  modificación y su baja, `cover`, `timeline`, `prescription`, `folder`,
-  `documents` y `case-files`), `cases/{caseId}/procedural-acts` (con su
-  modificación), `cases/{caseId}/interruptive-acts`, `document-templates` y
-  `dashboards`, y nada más. Los avisos por correo (HU30, HU32, HU51, HU52) son
+  en el contrato, frená y preguntá. V6 cubre `auth`, `users`, `lawyers` (con
+  la baja que reasigna sus causas), `procedural-states`,
+  `legal-qualifications`, `clients` (con su modificación y su baja), `cases`
+  (con su modificación y su baja, `cover`, `timeline`, `prescription`,
+  `folder`, `documents` y `case-files`), `cases/{caseId}/procedural-acts` (con
+  su modificación y su anulación), `cases/{caseId}/interruptive-acts`,
+  `document-templates` (con su modificación y su baja), `dashboards` y
+  `reports/monthly`, y nada más. Los avisos por correo (HU30, HU32, HU51, HU52) son
   un proceso del servidor: **no tienen endpoint ni pantalla**. "Herramientas"
   (HU53) no usa ninguno: su catálogo es fijo y vive en el front.
 - **No programes lo que el contrato deja afuera.** `DECISIONES.md` §3 lista lo
-  que el prototipo muestra pero es de otra historia: anular un acto (HU29),
-  modificar y dar de baja modelos (HU36, HU37), modificar y dar de baja
-  clientes (HU10, HU11), eliminar abogado con reasignación (HU15), reportes
-  (HU43, HU44), registrar el pago de tasa, adjuntar cédulas, la campana de
-  notificaciones, la pantalla "Vencimientos", "Olvidé mi contraseña", etc. No
-  se dibuja ni deshabilitado: no existe hasta su sprint. (Hoy hay dos
-  excepciones en el rail que violan esta regla: ver
+  que el prototipo muestra y el contrato no tiene: registrar el pago de tasa,
+  adjuntar cédulas, la campana de notificaciones, la pantalla "Vencimientos",
+  "Olvidé mi contraseña", y lo que el equipo decidió distinto en V6
+  ("Reactivar" un modelo, el acto anulado en el ciclo de vida, la vista del
+  reporte con versiones y huella, etc.). No se dibuja ni deshabilitado. (Hoy la
+  campana de notificaciones del rail viola esta regla: ver
   [Problemas conocidos](#problemas-conocidos).)
 - **No traigas código de otros proyectos** (componentes, estilos, hooks). Este
   proyecto tiene su propio sistema de diseño en `shared/` y `styles/`.
 - **No mezcles patrones.** Si ya existe una forma de hacer algo, seguila.
-- **No uses `react-hook-form` ni instales `zod`.** `react-hook-form` está
-  instalado pero nadie lo usa, y `zod` no está instalado. Es una decisión
-  pendiente del equipo. Hasta entonces, formularios controlados como
-  `FormModal` (`values` + `onChange`).
+- **No instales `react-hook-form` ni `zod`.** Ninguno está instalado:
+  `react-hook-form` se desinstaló el 13/11/2026 (auditoría del front, H-16),
+  porque nadie lo usaba. Los formularios son controlados, como `FormModal`
+  (`values` + `onChange`), con la validación en `schemas/`.
 - **Si el build o el lint fallan por algo que no tocaste, avisá.** No lo
   arregles al paso.
 - **Código en inglés** (archivos, tipos, funciones, props, clases CSS).
@@ -84,6 +99,124 @@ React 19 + TypeScript + Vite · React Router · TanStack Query · axios (sólo a
 través de `http`) · MSW (sólo para los mocks) · CSS global con clases `vz-*` y
 tokens `var(--vz-*)` · lint con **oxlint** · Vitest + Testing Library ·
 Playwright para los E2E.
+
+---
+
+## Sprint 5 — qué trae V6
+
+Alcance según V6 (D-114): HU 10, 11, 15, 29, 36, 37, 43, 49 y 50. Sprint "VZ
+Sprint 5" de Jira (08/11/2026 – 20/11/2026). Están hechas todas
+(ver abajo), contra el mock. Los criterios de aceptación de cada
+historia están en su issue de Jira, escritos sobre V6 (09/11/2026): CA-10.x,
+CA-11.x, CA-15.x, CA-29.x, CA-36.x, CA-37.x, CA-43.x, CA-49.x y CA-50.x. Las
+decisiones son D-114 a D-139
+de `DECISIONES.md`. Del Sprint 5 no queda nada abierto (V6 §7).
+
+**HU43 es el reporte general; HU44 ya no existe.** Los reportes por abogado
+(HU43) y por fuero (HU44) se unieron en uno solo (D-116). En Jira es VZ-51,
+"HU-43 · Generar y emitir el Reporte General" (Mateo Machuca, 20 SP), y VZ-52
+(HU-44) se elimina (D-128).
+
+| HU | Qué | Endpoint (V6) | Lo que más se rompe |
+| -- | --- | ------------- | ------------------- |
+| 10 | Modificar cliente | `PATCH /clients/{clientId}` | El documento **se puede** cambiar (D-121); `clientSince` no se envía (`400`). Si cambia el nombre, el backend cambia el comienzo `APELLIDO, Nombres` de la carátula de sus causas (las que empiezan de otra forma no se tocan, D-130): después de guardar hay que invalidar las causas, no solo el cliente |
+| 11 | Dar de baja cliente | `DELETE /clients/{clientId}` | Con causas activas no procede: `409 CLIENT_HAS_ACTIVE_CASES` (D-122). El prototipo lo deja eliminar: manda el contrato. Motivo opcional |
+| 15 | Dar de baja abogado. **Hecha en el front (14/11/2026)**, solo contra el mock: `DeleteLawyerModal`, `useDeleteLawyer`, `useLawyerActiveCases`, `useLinkedUser`, `utils/reassignment`; `lawyers.delete` en `ACTION_ACCESS`. Tests: `components/lawyers/LawyersPage.delete.test.tsx`, `unit/lawyers/reassignment.test.ts` | `DELETE /lawyers/{lawyerId}` con `reassignments` | El reparto va en el mismo `DELETE` (D-123): una entrada por **cada causa activa**; las terminales no se reparten. Si quedó una sin repartir (se le asignó una mientras el formulario estaba abierto), `409 LAWYER_HAS_DEPENDENCIES`: se vuelven a pedir sus causas y se rearma el reparto. El usuario vinculado **no** bloquea: pierde el rol `LAWYER`, o se da de baja si era el único (D-133). El aviso previo sale de `GET /users` (el usuario cuyo `lawyer` es este abogado). No existe `LAWYER_HAS_LINKED_USER` |
+| 29 | Anular acto procesal | `DELETE /cases/{caseId}/procedural-acts/{actId}` | Solo el responsable (`403` para los demás). En una causa "Prescripta", `422 CASE_IN_TERMINAL_STATE`. Motivo opcional. El acto **desaparece** de la línea de vida (D-124) y la causa cambia de estado: invalidar el detalle y la línea de vida |
+| 36 | Modificar modelo formal | `PATCH /document-templates/{templateId}` (`multipart`) | **Lista** de fueros, como el alta, no el selector de uno del prototipo (D-125). Todos los campos son opcionales, también el archivo. El archivo reemplazado va a la `Papelera` de Drive: no hay historial |
+| 37 | Dar de baja modelo formal | `DELETE /document-templates/{templateId}` | No hay "Reactivar", y los dados de baja no se listan (D-126). Su archivo va a la `Papelera` de Drive (D-131). Su nombre queda libre para un modelo nuevo (D-139) |
+| 43 | Reporte mensual de gestión. **Hecha en el front (14/11/2026)**, solo contra el mock: `dashboard/pages/ReportsPage`, `components/report/*`, `useMonthlyReport`, `useDownloadMonthlyReport`, `utils/reportPeriod`. Tests: `components/dashboard/ReportsPage.test.tsx`, `unit/dashboard/reportPeriod.test.ts` | `GET /reports/monthly`, `GET /reports/monthly/file` | Reemplaza a los reportes por abogado y por fuero (D-116). Solo `ADMINISTRATOR`: la ruta es `/reportes`, que ya está en `ROUTE_ACCESS`. El backend trae todo calculado; los gráficos se dibujan con SVG y CSS, **sin librería** (D-120). El selector de mes va de `availableFrom` a `currentPeriod`; el mes en curso llega con `status` `IN_PROGRESS`. El PDF lo arma el backend: el front solo lo descarga o lo muestra |
+| 49, 50 | Modificar y dar de baja calificación legal | Ya en V5, sin cambios | — |
+
+**HU10 y HU11, hechas** (Facundo Fiorani, 14/11/2026). Funcionan contra el
+mock; contra el backend no se probaron (VZ-211 en revisión, VZ-212 por hacer).
+
+- **Modificar cliente.** "Modificar" en cada fila abre `ClientFormModal` con
+  `mode="edit"` (el subtítulo es el nombre y el documento) y "Guardar
+  cambios". Manda sólo lo cambiado (`buildClientPatch`); sin cambios, cierra
+  sin llamar. `useUpdateClient` marca vieja **toda** la caché con cualquier
+  cambio, no sólo con el nombre: el detalle de la causa muestra el teléfono y
+  el correo en la tarjeta del cliente (CA-10.2), y el nombre cambia la
+  carátula (CA-10.9). Un `404` avisa, cierra y vuelve a pedir la tabla.
+- **Dar de baja cliente.** "Eliminar" en cada fila abre `DeleteClientModal`,
+  con motivo opcional. La fila sale al confirmar (`useDeleteClient`, como
+  `useDeleteUser`), pero el diálogo **queda abierto hasta la respuesta**: con
+  `409 CLIENT_HAS_ACTIVE_CASES` muestra el mensaje y la lista de causas
+  activas, deshabilita "Eliminar" y la fila vuelve a la tabla.
+- **La lista de causas activas vive en `cases`** (`ClientActiveCases`, con
+  `activeCasesOf`): pide `GET /cases?clientId=` y los estados de los tres
+  fueros, y se queda con las que no están en un estado terminal. `clients` no
+  puede importarla, así que `ClientsPage` la recibe en la prop
+  `renderActiveCases` y la enchufa `src/app/router/ClientsRoute.tsx`, que es
+  lo que carga `PAGES.clients`. Si otra pantalla necesita algo de un módulo
+  que depende del suyo, es el mismo camino.
+- Tests y nombres que fijan: `TESTING.md` §11, "Sprint 5".
+
+**HU36 y HU37, hechas** (Facundo Fiorani, 14/11/2026). El backend las tiene
+(Mateo Castro, `feature/update-delete-doctemplate`), pero el front sólo se
+probó contra el mock.
+
+- **Modificar modelo formal.** "Modificar" en cada tarjeta abre
+  `DocumentTemplateFormModal` con `mode="edit"`: los campos del alta, con los
+  fueros como lista (D-125, no el selector de uno del prototipo) y el archivo
+  opcional. `FileDropzone` muestra el actual (`currentFileName`) hasta que se
+  elija otro, con la nota "Opcional. Si subís otro, el anterior pasa a la
+  Papelera del estudio en Drive." (`documents/CAMBIOS.md`). El cambio se arma
+  en dos pasos: `buildDocumentTemplatePatch` devuelve sólo lo distinto (los
+  fueros se comparan como conjunto y, si cambian, viaja la lista entera) y
+  `toUpdateDocumentTemplateBody` lo pasa a `multipart/form-data`. Sin cambios,
+  cierra sin llamar. `validateDocumentTemplate(values, 'edit')` no pide archivo.
+- **Dar de baja modelo formal.** "Dar de baja" en cada tarjeta abre
+  `DeleteDocumentTemplateModal` (un `FormModal` sin campos, como
+  `DeleteUserModal`). Sin motivo. Se cierra al confirmar; la tarjeta sale de la
+  lista con la baja optimista de `useDeleteDocumentTemplate`. No hay
+  "Reactivar" (D-126).
+- **La caché.** Las dos mutaciones invalidan `documentTemplateKeys.lists()`,
+  que incluye el contador de "Registrar causa" (`copyToNewCases`, `limit: 1`).
+- Tests y nombres que fijan: `TESTING.md` §11, "Sprint 5".
+
+**HU29, hecha** (Ezequiel Purro, 14/11/2026). Sólo contra el mock: el backend
+todavía no la tiene (VZ-219), y `docs/openapi` tampoco (ver
+[Los mocks](#los-mocks)).
+
+- **Anular acto procesal.** "Anular" va junto a "Modificar" en cada acto
+  procesal de la línea de vida, con la misma regla: sólo el responsable actual
+  (para los demás, deshabilitado con la nota "… modifica y anula los actos
+  procesales.") y nunca en una causa "Prescripta". Abre
+  `AnnulProceduralActModal` ahí mismo, con "Motivo de la anulación (opcional)"
+  (hasta 500). `useAnnulProceduralAct` espera la causa y la línea de vida
+  nuevas (`refreshCaseAfterAct`): al cerrar, el acto ya no está y el
+  encabezado muestra el estado recalculado.
+- **Vive en `cases`**, no en `proceedings`: se anula desde el detalle, y
+  `cases` no puede importar de `proceedings` (como los actos interruptivos).
+- **La nota y el aviso no son los del prototipo**: dicen que el acto "queda
+  asentado como anulado", y por D-124 desaparece (`cases/CAMBIOS.md`).
+
+**HU49 y HU50, hechas** (Ezequiel Purro, 14/11/2026). El backend ya las tiene
+(VZ-227, VZ-229); el front se probó contra el mock.
+
+- "Modificar" y "Eliminar" volvieron a cada fila de `LegalQualificationsPage`,
+  para los tres perfiles: se borró `SHOW_ROW_ACTIONS`. La modificación, la
+  baja, sus hooks y `buildLegalQualificationPatch` ya estaban programados.
+- Notas y avisos alineados al prototipo ("Se usa en N causas…",
+  "Calificación actualizada.", "Calificación eliminada."). Un `404` al
+  modificar avisa, cierra y vuelve a pedir la tabla, como en HU10
+  (`legal-params/CAMBIOS.md`).
+
+Tests y nombres que fijan, de las tres: `TESTING.md` §11, "Sprint 5".
+
+**Lo que el prototipo muestra y el Sprint 5 no dibuja** (`DECISIONES.md` §3):
+
+- "Reactivar" un modelo, y los modelos dados de baja en el listado (D-126).
+- El acto anulado "asentado como anulado" en la línea de vida (D-124).
+- La vista del reporte con número `REP-AAAA-MM`, versiones, "Guardar
+  reporte del mes", "Regenerar" y huella (D-117). Un mes se elige y se ve; no
+  se guarda ni se regenera.
+- "En el orden del ciclo de vida" en "Causas por estado procesal": los estados
+  van en el orden de `GET /procedural-states` (D-120).
+- Una marca "dado de baja" junto al cliente o al responsable de una causa
+  terminal: se muestran como siempre (D-134).
+- El aviso "Primero eliminá el usuario" al dar de baja un abogado (D-133).
 
 ---
 
@@ -171,7 +304,7 @@ sprint de Jira pero no en el contrato: no pide nada al servidor.
 | HU | Qué | Módulo | Frontend | Estado en el front |
 |---|---|---|---|---|
 | 27 | Línea de vida de la causa: actos procesales, actos interruptivos y pase a "Prescripta", intercalados por fecha | `cases/` | Ezequiel Purro | **Hecha.** Panel "Ciclo de vida de la causa" (`CaseTimeline`) del detalle, con `GET /cases/{caseId}/timeline` (D-85): sin paginar y ya intercalada; el front no ordena. `casesKeys.timeline(id)` cuelga de `detail(id)`, así que registrar un acto la refresca |
-| 31 | Registrar actos interruptivos (solo penal, solo el abogado responsable). La consulta es la línea de vida | `cases/` | Ezequiel Purro | **Hecha.** Modal en el detalle (`InterruptiveActModal`, `useRegisterInterruptiveAct`), fila "Sobre la causa". A quien no es el responsable el botón le avisa con un toast, como el prototipo |
+| 31 | Registrar actos interruptivos (solo penal, solo el abogado responsable). La consulta es la línea de vida | `cases/` | Ezequiel Purro | **Hecha.** Modal en el detalle (`InterruptiveActModal`, `useRegisterInterruptiveAct`), fila "Sobre la causa". A quien no es el responsable el botón le aparece deshabilitado, con la nota "Solo el abogado responsable (…) registra actos.", como "Registrar acto procesal" (desde el 13/11/2026; el prototipo avisa con un toast) |
 | 32 | Barra de prescripción con la alerta del 70 % y alertas en los tableros | `cases/`, `dashboard/` | — | **Hecha**: la barra lee `prescription` y los dos tableros muestran "Alertas de prescripción" (`PrescriptionAlertsPanel`). Los correos son del backend |
 | 33 | "Marcar prescripta" (`POST /cases/{caseId}/prescription`) | `cases/` | Ezequiel Purro | **Hecha.** Modal en el detalle (`PrescriptionDeclarationModal`, `useDeclarePrescription`), con `cases.declarePrescription` en `ACTION_ACCESS`: la Secretaría no ve el botón. En una causa ya prescripta no se ofrecen ni éste ni el acto interruptivo |
 | 34, 35 | Modelos formales: alta con archivo, listado por fuero y descarga | `documents/` | Luciano Cipolla | **Hecha.** `DocumentTemplatesPage` en `/modelos`: una tarjeta por fuero (`JurisdictionCard`), los modelos del fuero elegido (`DocumentTemplateCard`), el alta (`DocumentTemplateFormModal` con `FileDropzone` y `JurisdictionPicker`) y la descarga (`useDownloadDocumentTemplate`). Sólo Administrador y Abogado |
@@ -193,7 +326,7 @@ esto ya está aplicado en la app, en los mocks y en los tests (ver
 | — | Iniciar sesión | `auth/` | `/login` |
 | — | Usuarios: ABM | `users/` | `/usuarios` |
 | 8, 9 | Clientes: listado y alta | `clients/` | `/clientes` |
-| 47 a 50 | Calificaciones legales: listado y alta. La modificación y la baja están programadas pero ocultas (`SHOW_ROW_ACTIONS = false`, `legal-params/CAMBIOS.md`) | `legal-params/` | `/calificaciones-legales` |
+| 47 a 50 | Calificaciones legales: listado y alta. La modificación y la baja (HU49, HU50) se mostraron recién en el Sprint 5 (`legal-params/CAMBIOS.md`) | `legal-params/` | `/calificaciones-legales` |
 | 17, 45, 46 | Estados procesales | `legal-params/` | `/estados-y-plazos` |
 | 13 | Consultar abogado, con la barra de carga (`Meter`) | `lawyers/` | `/abogados` |
 | 20 | Causas: listado con búsqueda y filtros | `cases/` | `/causas` |
@@ -229,7 +362,7 @@ Varios módulos necesitan datos de otros. Cada dueño publica **sólo eso** en s
 | `clients` | `useClients`, `useCreateClient`, `ClientFormModal`, `validateClient`, `isValidClient`, `toClientFormErrors`, `formatClientName`, `formatDocument`, `formatDocumentNumber`, `DOCUMENT_TYPES`, `DOCUMENT_TYPE_LABELS`, `toCreateClientBody` | Registrar y modificar causa: select de cliente y "Registrar cliente nuevo" |
 | `legal-params` | `useLegalQualifications`, `useCreateLegalQualification`, `LegalQualificationFormModal`, `validateLegalQualification`, `toCreateLegalQualificationBody`, `toLegalQualificationFormErrors`, `useProceduralStates`, `isPrescribedState`, el formateo de la prescripción, los rótulos de fueros y tipos de día | Registrar y modificar causa, Registrar acto, Modelos (los fueros) y los tableros |
 | `documents` | `useDocumentTemplates`, `DocumentTemplate` | Registrar causa: cuántos modelos del fuero se van a copiar (CA-40.10) |
-| `cases` | `useCase`, `useCreateCase`, `casesKeys`, `refreshCaseAfterAct` (las mutaciones de actos esperan la causa nueva), `CaseHeader`, `CaseHeaderSkeleton`, `CasePrescriptionBar` (la barra con la elección de D-112), `PrescriptionBar`, `nearestQualification`, `openDeadline`, `isResponsibleLawyer`, `sacLabel`, los rótulos y los tipos de la causa y del acto procesal (`ProceduralAct`, `ActDeadline`) | Registrar y modificar acto (muestra la causa y, al guardar, invalida sus claves) y los tableros |
+| `cases` | `useCase`, `useCreateCase`, `casesKeys`, `refreshCaseAfterAct` (las mutaciones de actos esperan la causa nueva), `CaseHeader`, `CaseHeaderSkeleton`, `CasePrescriptionBar` (la barra con la elección de D-112), `PrescriptionBar`, `nearestQualification`, `openDeadline`, `isResponsibleLawyer`, `canActOnCase`, `caseActors`, `isOrphanCase`, `responsibleLabel`, `UNASSIGNED_LABEL` (causa huérfana, D-143), `casesListPath` (la miga "Causas"), `sacLabel`, `ClientActiveCases`, los rótulos y los tipos de la causa y del acto procesal (`ProceduralAct`, `ActDeadline`) | Registrar y modificar acto (muestra la causa y, al guardar, invalida sus claves), los tableros y, desde `src/app/router/ClientsRoute.tsx`, la baja de un cliente (sus causas activas) |
 | `deadlines` | `DAILY_RUN_ENABLED`, `useRunDailyNotifications` | La campana de la barra superior (`AppLayout`), sólo en desarrollo (`deadlines/CAMBIOS.md`) |
 
 `proceedings`, `dashboard`, `tools`, `users` y `auth` no publican nada: ningún
@@ -242,7 +375,14 @@ cases       → clients, legal-params, lawyers, documents
 dashboard   → cases, legal-params
 documents   → legal-params
 users       → lawyers
+lawyers     → legal-params
 ```
+
+`lawyers → legal-params` es de HU15 (14/11/2026): el reparto de la baja
+descarta las causas terminales con `useProceduralStates`. Las causas del
+abogado y su usuario vinculado los pide `lawyers/api/lawyers.api.ts` con
+tipos mínimos propios (`types/lawyerDeletion.ts`), sin importar de `cases/` ni
+de `users/`, que dependen de `lawyers`.
 
 Si aparece una flecha para el otro lado, algo está en el módulo equivocado.
 
@@ -251,13 +391,13 @@ Si aparece una flecha para el otro lado, algo está en el módulo equivocado.
 | Módulo | Páginas | Componentes | Utilidades |
 |---|---|---|---|
 | `auth` | `LoginPage` | `LoginForm`, `LoginAside`, `ChangePasswordModal`, `LogoutConfirmModal` | `profileLabel`, `sessionStorage` |
-| `clients` | `ClientsPage` | `ClientsTable`, `ClientFormModal` | `clientFormat` (`formatClientName`, `formatDocument`, `formatDocumentNumber`, `normalizeDocumentNumber`, `formatDni`, `normalizeDni`), `toCreateClientBody`, `toFormErrors` |
+| `clients` | `ClientsPage` | `ClientsTable`, `ClientFormModal` (alta y modificación), `DeleteClientModal` | `clientFormat` (`formatClientName`, `formatDocument`, `formatDocumentNumber`, `normalizeDocumentNumber`, `formatDni`, `normalizeDni`), `toCreateClientBody`, `buildClientPatch`, `toDeleteClientBody`, `toFormErrors` |
 | `legal-params` | `ProceduralStatesPage`, `LegalQualificationsPage` | `ProceduralStatesTable`, `ProceduralStateFormModal`, `DeleteProceduralStateModal`, `LegalQualificationsTable`, `LegalQualificationFormModal`, `DeleteLegalQualificationModal` | `prescription` (`formatPrescription`, `toPrescriptionMonths`, `splitPrescription`, `shortQualificationName`), `systemStates`, `dayTypeTone`, los `build…Patch` y `toCreate…Body`, `toFormErrors`, `toLegalQualificationFormErrors` |
-| `cases` | `CasesPage`, `RegisterCasePage`, `CaseDetailPage`, `GenerateCaseFilePage` | `CasesTable`, `CaseFilters`, `CaseForm`, `CaseEditForm`, `LegalQualificationPicker`, `CaseSummaryAside`, `CaseHeader`, `CaseFacts`, `PrescriptionBar`, `CasePrescriptionBar`, `CaseQualifications`, `ClientCard`, `CaseFolderCard`, `CaseDocumentsCard`, `CaseTimeline`, `InterruptiveActModal`, `PrescriptionDeclarationModal`, `DeleteCaseModal`, `CaseFileCoverPanel`, `CaseFileDocumentsPanel`, `CaseFileResultAside`, `CoverPreviewModal`, `CaseFileReadyModal`, `CaseSkeletons` | `deadlineStatus`, `openDeadline`, `prescription`, `caseState`, `stateFilter`, `sac`, `subjectMatter`, `suggestedCaption`, `responsibleLawyer`, `lawyerOptions`, `caseForm`, `caseDraft`, `caseFolder`, `caseDocument`, `caseFile`, `timeline`, `buildCasePatch`, `toCreateCaseBody`, `toDeleteCaseBody`, `toCreateInterruptiveActBody`, `toDeclarePrescriptionBody` y los `to…FormErrors` |
+| `cases` | `CasesPage`, `RegisterCasePage`, `CaseDetailPage`, `GenerateCaseFilePage` | `CasesTable`, `CaseFilters`, `CaseForm`, `CaseEditForm`, `LegalQualificationPicker`, `CaseSummaryAside`, `CaseHeader`, `CaseFacts`, `PrescriptionBar`, `CasePrescriptionBar`, `CaseQualifications`, `ClientCard`, `CaseFolderCard`, `CaseDocumentsCard`, `CaseTimeline`, `InterruptiveActModal`, `PrescriptionDeclarationModal`, `DeleteCaseModal`, `AnnulProceduralActModal`, `CaseFileCoverPanel`, `CaseFileDocumentsPanel`, `CaseFileResultAside`, `CoverPreviewModal`, `CaseFileReadyModal`, `CaseSkeletons`, `ClientActiveCases` | `activeCases`, `deadlineStatus`, `openDeadline`, `prescription`, `caseState`, `stateFilter`, `sac`, `subjectMatter`, `suggestedCaption`, `responsibleLawyer`, `lawyerOptions`, `caseForm`, `caseDraft`, `caseFolder`, `caseDocument`, `caseFile`, `timeline`, `buildCasePatch`, `toCreateCaseBody`, `toDeleteCaseBody`, `toCreateInterruptiveActBody`, `toDeclarePrescriptionBody`, `toAnnulProceduralActBody` y los `to…FormErrors` |
 | `proceedings` | `RegisterProceduralActPage` | `ProceduralActForm`, `DeadlinePreviewAside`, `ProceduralActFormSkeleton` | `stateOptions`, `resolveState`, `terminalState`, `deadlinePreview`, `dueDateText`, `toCreateProceduralActBody`, `toActFormValues`, `buildProceduralActPatch`, `toFormErrors` |
-| `lawyers` | `LawyersPage` | `LawyersTable`, `LawyerFormModal` | `toCreateLawyerBody`, `buildLawyerPatch`, `lawyerLabel`, `toFormErrors` |
+| `lawyers` | `LawyersPage` | `LawyersTable`, `LawyerFormModal`, `DeleteLawyerModal` | `toCreateLawyerBody`, `buildLawyerPatch`, `lawyerLabel`, `toFormErrors`, `reassignment`, `linkedUserNotice` |
 | `users` | `UsersPage` | `UsersTable`, `UserFormModal`, `DeleteUserModal` | `buildUserPatch`, `toCreateUserBody`, `roles`, `lawyerLink`, `toFormErrors` |
-| `documents` | `DocumentTemplatesPage` | `JurisdictionCard`, `DocumentTemplateCard`, `DocumentTemplateFormModal`, `FileDropzone`, `JurisdictionPicker`, `DocumentTemplatesSkeleton` | `templateFormat`, `toCreateDocumentTemplateBody`, `toFormErrors` |
+| `documents` | `DocumentTemplatesPage` | `JurisdictionCard`, `DocumentTemplateCard`, `DocumentTemplateFormModal` (alta y modificación), `DeleteDocumentTemplateModal`, `FileDropzone`, `JurisdictionPicker`, `DocumentTemplatesSkeleton` | `templateFormat`, `toCreateDocumentTemplateBody`, `buildDocumentTemplatePatch`, `toUpdateDocumentTemplateBody`, `toFormErrors` |
 | `dashboard` | `HomePage` | `LawyerDashboardView`, `AdministratorDashboardView`, `SummaryBand`, `FirstDeadline`, `DeadlinesPanel`, `DeadlineCalendar`, `CasesToAdvancePanel`, `PrescriptionAlertsPanel`, `PortfolioByJurisdiction`, `TeamLoadPanel`, `DashboardSkeleton` | `dashboardDate`, `urgency` |
 | `tools` | `ToolsPage` | `ToolSection`, `ToolCard`, `ToolSeal`, `QuickAccessBand` | `catalog`, `filterTools`, `brandStyle` |
 | `deadlines` | — | — | — (sólo `api/`: el atajo de la campana, `deadlines/CAMBIOS.md`) |
@@ -288,9 +428,59 @@ Están documentados en `SHARED.md`. Usalos antes de escribir nada parecido:
 | Mostrar una fecha del contrato | `formatDate` de `@/shared/lib/dates` |
 | Valor por defecto de un campo de fecha | `todayIsoDate()` de `@/shared/lib/dates` |
 | Nombre de una persona | `formatPersonName` / `formatPersonFullName` de `@/shared/lib/personName` |
+| Elegir cliente o calificación entre muchos | `SearchSelect`, con las opciones de `useClientOptions` / `useQualificationOptions` |
+| Algo no se pudo cargar | `LoadError` con el `refetch` de la consulta |
+| Título de la pestaña del navegador | `usePageTitle` de `@/shared/hooks/usePageTitle` |
+| Unir un control con su error y su nota (formularios de página) | `fieldIds` + `controlA11y` de `@/shared/components/forms` |
 
 Los componentes propios de cada pantalla (la tabla de causas, el selector de
 calificaciones del alta, el panel "Cómputo del plazo") van en su módulo.
+
+### Lo que sumó la auditoría del front (11/2026)
+
+El detalle de cada cosa está en `SHARED.md`; el porqué, en
+`docs/auditoria-front/RESUMEN_GENERAL.md`. Lo que hay que saber para
+escribir código nuevo:
+
+- **Toda página pone su título** con `usePageTitle`, y **toda consulta que
+  falla se muestra con `LoadError`** (alerta y "Reintentar").
+- **El pie de un listado se dibuja sólo cuando la consulta respondió**
+  (`footer={query.isSuccess && (<Pagination … />)}`): sin datos decía "Sin
+  resultados" mientras cargaba o si había fallado (H-57).
+- **Un diálogo con campos no se cierra con un clic afuera**
+  (`dismissOnBackdrop={false}`; `FormModal` ya lo trae). Una confirmación
+  sin campos, sí. No se pregunta "¿descartar los cambios?". Con dos modales
+  apilados, Escape cierra sólo el de arriba.
+- **Los avisos duran 4 s (éxito, información) y 8 s (error)**
+  (`src/app/providers/toastDuration.ts`); con el puntero encima o el foco
+  adentro no se van. Éxito e información son `role="status"`; un error,
+  `alert`.
+- **Una tabla pasa a fichas** con la ventana en 1180px o menos, **o si no
+  entra en su lugar** (`useStacked` en `DataTable`).
+- **Todo hook de mutación que recibe la causa como parámetro lleva
+  `mutationKey: casesKeys.mutation(id, 'acción')`**
+  (`src/features/cases/api/cases.keys.ts`). Sin ella, al pasar de una causa
+  a otra con la mutación en vuelo, la respuesta se escribía en la causa
+  equivocada.
+- **Lo que falla después de salir de la pantalla se avisa solo**
+  (`src/shared/api/leftBehindErrors.ts`): no hace falta nada en la feature.
+- **Cambiar una causa o un acto invalida los contadores** de abogados,
+  clientes, calificaciones y estados (`invalidateCaseCounters` de
+  `cases/api/`).
+- **El motivo de un botón deshabilitado va a la vista**, en una nota unida al
+  botón con `aria-describedby`, no sólo en el `title` (Abogados, el detalle
+  de causa, la línea de vida y "Descargar" de un documento). En el detalle
+  de causa va **una nota por zona** (encabezado, "Sobre la causa", línea de
+  vida), y cada una dice sólo lo que está bloqueado ahí (`headNote`,
+  `caseActionsNote` en `CaseDetailPage`).
+- **Textos: "Solo", sin tilde**, en todo lo que se ve en pantalla.
+- **El calendario de "Mi día" abre la lista del día** (H-50): en el teléfono
+  el día entero es un botón; en pantallas anchas la abre "+N más". Los plazos
+  de la lista son enlaces a su causa (`DeadlineCalendar`).
+
+Tres cosas que rompen un test nuevo si no se saben: un ítem del rail es
+`link`, no `button`; un aviso de éxito es `status`, no `alert`; y dentro
+de un modal `/cerrar/i` encuentra también la "×".
 
 ### Lo que tiene que armar cada página
 
@@ -303,8 +493,9 @@ Los componentes son presentacionales y lo reciben hecho:
   saca los puntos a un DNI pegado con ellos). La dirección y el teléfono son
   obligatorios (D-109); un correo vacío no viaja. Un documento repetido
   (`409 CLIENT_DNI_ALREADY_EXISTS`) se muestra en el campo del número. Al
-  registrar, el aviso es "Cliente GÓMEZ, Ariel Fernando registrado.". Sin
-  acciones de fila: modificar y eliminar son del Sprint 4.
+  registrar, el aviso es "Cliente GÓMEZ, Ariel Fernando registrado.". Cada
+  fila tiene "Modificar" y "Eliminar" (HU10 y HU11, Sprint 5), habilitados
+  para los tres perfiles: ver [Sprint 5](#sprint-5--qué-trae-v6).
 - **Registrar causa.**
   - *Calificaciones:* `values.legalQualifications` es una lista de
     `{ legalQualificationId, offenseDate }`. Agregar una la suma con
@@ -531,9 +722,13 @@ Son las de V5. Lo que V4 y V5 cambiaron está marcado con su decisión.
   obligatoria si el estado abre plazo (RN6).
 - **Sólo el abogado responsable de la causa registra sus actos** (D-30),
   procesales e interruptivos. No es un rol: ni otro abogado ni el
-  administrador pueden. Se decide con `isResponsibleLawyer` (publicado por
+  administrador pueden. Se decide con `canActOnCase` (publicado por
   `cases`), que compara la ficha del usuario con el responsable de la causa; el
-  backend responde `403` a quien no lo es, también en `deadline-preview`. El
+  backend responde `403` a quien no lo es, también en `deadline-preview`.
+  **Única excepción, la causa huérfana** (D-143, V6 §4): no tiene responsable
+  y sus actos los registra, modifica y anula sólo el Administrador
+  (`cases.actOnOrphanCase`). Ningún abogado. Ver
+  [Revisión de V6 del 16 y 17/11/2026](#revisión-de-v6-del-16-y-17112026). El
   acto se aplica a la causa al registrarse: no hay actos pendientes ni
   confirmación (D-13).
 - **Carpeta de la causa** (V4 D-59, D-60, D-83; V5 D-104): la crea el backend
@@ -587,7 +782,7 @@ Sprint 1 quedó registrado en `API_CONTRACT_V3.md` §7 y ya no es referencia.
 | `prescriptionDeclaration` en la causa | El modal "Marcar prescripta" y el pase en la línea de vida (HU33) |
 | `folder` en la causa; `POST /cases` acepta `createFolder` y `copyTemplates` | El alta los manda y su aviso suma la carpeta. El detalle la muestra en `CaseFolderCard` (HU39) |
 | Códigos de error nuevos (V4 §7.4) | `ERROR_CODES` de `src/shared/api/contract.ts` suma `DOCUMENT_TEMPLATE_NOT_FOUND`, `DOCUMENT_TEMPLATE_ALREADY_EXISTS`, `FILE_TOO_LARGE`, `PRESCRIPTION_NOT_APPLICABLE`, `PROCEDURAL_STATE_PROTECTED`, `DOCUMENT_STORAGE_UNAVAILABLE` y `PROCEDURAL_ACT_NOT_FOUND` |
-| Modificación y baja de calificaciones legales (pendiente del Sprint 2) | `LegalQualificationsPage`, con `useUpdateLegalQualification`, `useDeleteLegalQualification` y `buildLegalQualificationPatch`. Desde el 18/10/2026 las acciones de fila están ocultas (`SHOW_ROW_ACTIONS = false`): el backend no tiene esos dos endpoints (`legal-params/CAMBIOS.md`) |
+| Modificación y baja de calificaciones legales (pendiente del Sprint 2) | `LegalQualificationsPage`, con `useUpdateLegalQualification`, `useDeleteLegalQualification` y `buildLegalQualificationPatch`. Ocultas del 18/10/2026 al 14/11/2026, cuando el backend sumó los dos endpoints (HU49, HU50, `legal-params/CAMBIOS.md`) |
 
 ### Revisión de V5 del 05/11/2026
 
@@ -658,6 +853,39 @@ está aplicado:
 Lo de las historias del sprint está en
 [Sprint 4](#sprint-4--qué-está-hecho-y-dónde).
 
+### Cambios de V6 sobre lo que ya estaba hecho
+
+V6 no cambia la forma de ninguna respuesta que el front ya usa
+(`DECISIONES.md` §4, "Impacto de V6"). Pero hay código hecho que sigue una
+regla de V5 que V6 cambia, y se ajustó al programar el Sprint 5. **Al
+14/11/2026 está todo aplicado:**
+
+| Qué hay hoy | Dónde | Qué dice V6 |
+|---|---|---|
+| ~~La baja de abogado del mock responde `409 LAWYER_HAS_DEPENDENCIES` si el abogado tiene causas, activas o no, o un usuario vinculado~~ **Aplicado (HU15, 14/11/2026)** | `src/shared/mocks/handlers.ts`, `deleteLawyer` | Reasigna las causas activas con `reassignments`; las terminales y el usuario vinculado no impiden la baja (D-123, D-133). `LAWYER_HAS_DEPENDENCIES` pasa a ser solo "quedan causas activas sin reasignar" |
+| ~~La respuesta armada `businessRule` (`422`) de la baja de abogado~~ **Aplicado** | `src/shared/mocks/responses.ts`, `RESPONSES.deleteLawyer` | V6 retira ese `422` |
+| ~~`deleteLawyer(id)` no manda cuerpo~~ **Aplicado** | `src/features/lawyers/api/lawyers.api.ts` | Lleva `reassignments` si el abogado tiene causas activas |
+| ~~`ERROR_CODES` no tiene `CLIENT_HAS_ACTIVE_CASES` ni `MONTHLY_REPORT_NOT_FOUND`~~ **Aplicado** (HU11 y HU43, 14/11/2026) | `src/shared/api/contract.ts` | Son códigos nuevos (V6 §5.3) |
+| ~~Dos comentarios dicen que anular un acto (HU29) "queda fuera del contrato"~~ **Corregido el 14/11/2026, con HU29** | `src/features/cases/components/CaseTimeline.tsx`, `src/features/proceedings/types/proceduralAct.ts` | Está en V6: `DELETE /cases/{caseId}/procedural-acts/{actId}` |
+| ~~"Reportes" está en el rail y en `ROUTE_ACCESS`, pero no tiene ruta~~ **Aplicado (HU43, 14/11/2026)** | `src/app/layouts/AppLayout.tsx`, `src/app/router/index.tsx` | `ReportsPage` en `/reportes`, solo `ADMINISTRATOR` |
+
+### Revisión de V6 del 16 y 17/11/2026
+
+Causa huérfana (D-143, D-144, D-145) y cambio de responsable en la línea de
+vida (D-147), que el backend trajo en `feat/orphan-cases`. **Aplicado en la
+app, en los mocks y en los tests (19/11/2026).** El detalle de pantalla está en
+`cases/CAMBIOS.md`, `lawyers/CAMBIOS.md` y `dashboard/CAMBIOS.md`.
+
+| Cambio | En el front |
+|---|---|
+| `responsibleLawyer` puede ser `null` y la causa suma `orphanedAt` | Tipos; "Sin asignar" donde va el responsable (`responsibleLabel`); aviso y "Asignar responsable" en el detalle; "Modificar causa" arranca sin responsable y pide elegir uno |
+| Los actos de una huérfana son sólo del Administrador | `cases.actOnOrphanCase` y `canActOnCase`; notas de los botones (`caseActors`); "Registrar acto procesal" |
+| `GET /cases?unassigned=true`, excluyente con `responsibleLawyerId` | Opción "Sin asignar" del filtro de responsable (`utils/responsibleFilter`) |
+| `DELETE /lawyers` acepta `{ caseId, unassigned: true }` | Lo que queda en "Sin asignar" se confirma con su lista y viaja así |
+| `unassigned` en `GET /reports/monthly` y alertas con `responsibleLawyer` en `null` | Renglón "Sin asignar" de la carga por abogado |
+| Entrada `RESPONSIBLE_LAWYER_CHANGE` en la línea de vida | `ResponsibleLawyerChangeItem` en `CaseTimeline` |
+| Los tableros no cuentan las huérfanas (C-49, abierto) | Sin cambios |
+
 Si el contrato vuelve a cambiar, **no se toca de una**: primero se listan los
 cambios y se acuerdan, después se aplican al contrato, a los mocks, a los tipos
 y a este archivo.
@@ -667,7 +895,14 @@ y a este archivo.
 **El mock implementa V5 entero** (`docs/Api-Contract/API_CONTRACT_V5.md`, con
 la revisión del 05/11/2026), con MSW: lo de los Sprints 1 a 3 y lo del Sprint 4
 (modificar y dar de baja una causa, la carátula, modificar un acto procesal,
-los documentos de la causa y el expediente). Lo que hay que saber:
+los documentos de la causa y el expediente). **Del Sprint 5 (V6) tiene sólo
+`PATCH` y `DELETE` de `/clients/{clientId}` (HU10 y HU11) y de
+`/document-templates/{templateId}` (HU36 y HU37), y `DELETE
+/cases/{caseId}/procedural-acts/{actId}` (HU29)**: cada endpoint nuevo se
+agrega al mock antes que su pantalla, y la baja
+de abogado sigue la regla de V5 (ver
+[Cambios de V6 sobre lo que ya estaba hecho](#cambios-de-v6-sobre-lo-que-ya-estaba-hecho)).
+Lo que hay que saber:
 
 - **Usuarios de prueba:** `fvazquez` (Administrador y Abogado), `mrios`
   (Abogado), `gestion` (Secretaría), `supervision` (Administrador sin ficha) y
@@ -684,11 +919,16 @@ los documentos de la causa y el expediente). Lo que hay que saber:
   prescripta", del responsable o de `ADMINISTRATOR`; `GET /dashboards/lawyer`, de `LAWYER`, y
   `GET /dashboards/administrator`, de `ADMINISTRATOR`. Lo prueba
   `tests/unit/contract/permissions.test.ts`.
-- **Los actos no se rigen por un rol** (D-30): los registra, los modifica y
-  previsualiza su vencimiento sólo el abogado responsable de la causa. `mrios` lleva la 1 y la
+- **Los actos no se rigen por un rol** (D-30): los registra, los modifica, los
+  anula y previsualiza su vencimiento sólo el abogado responsable de la causa. `mrios` lleva la 1 y la
   17; `fvazquez`, la 4, la 6 y la 20; `mferreyra`, la 7; `sledesma`, la 15 y la
   16. Con cualquier otro usuario el mock responde `403`, aunque sea abogado o
-  administrador.
+  administrador. En una causa huérfana (D-143), sólo un `ADMINISTRATOR`.
+- **Causas huérfanas:** ninguna semilla lo es. Se llega dando de baja a un
+  abogado y dejando una causa "Sin asignar" (como en el backend), y en los
+  tests con `orphanCase(id)` de `tests/setup/orphan.ts`. El mock guarda los
+  cambios de responsable (`db.responsibleChanges`, D-147) para la línea de
+  vida, sólo hacia adelante.
 - **Datos semilla:** 23 causas, 23 clientes vigentes, 8 calificaciones
   vigentes, 12 modelos vigentes y uno dado de baja. Las causas 1 a 6 son las
   del prototipo; el resto cubre cada regla: en "Iniciada" (7, 11, 22 y 23), sin
@@ -730,9 +970,8 @@ los documentos de la causa y el expediente). Lo que hay que saber:
   (qué usuario, qué causa, qué dato), cómo subir y descargar archivos, y las
   decisiones que el mock tomó donde el contrato no dice nada. Que el mock no
   invente ni olvide endpoints lo revisa `tests/unit/contract/endpoints.test.ts`
-  contra `docs/openapi`. **Hoy está en rojo**: a `docs/openapi` le faltan
-  cinco endpoints de V5 que el mock ya implementa (la carátula, la lista y la
-  descarga de documentos, modificar un acto y generar el expediente).
+  contra `docs/openapi`. Está en verde: el `DELETE` de actos (HU29) se sumó a
+  `docs/openapi` junto con el mock (14/11/2026).
 - **Si falta un endpoint**, se agrega en `src/shared/mocks/handlers.ts`
   (handler y su entrada en `ROUTES`), y el contrato en `docs/openapi` (el test
   de `tests/unit/contract/` falla si divergen). Sin handler, la pantalla falla
@@ -761,9 +1000,9 @@ features/users/
 
 El ejemplo es `users` porque tiene el ABM completo. En otro módulo, **creá sólo
 los hooks de los endpoints que existan y que la pantalla use**: `lawyers`, por
-ejemplo, tiene `useLawyers`, `useCreateLawyer` y `useUpdateLawyer`, y no
-tiene hook de baja porque esa historia (HU15) no está en el contrato. `clients`
-tiene alta y consulta, y nada más.
+ejemplo, tiene `useLawyers`, `useCreateLawyer`, `useUpdateLawyer` y, desde
+HU15, `useDeleteLawyer`. `clients`
+tiene el ABM completo desde HU10 y HU11.
 
 Dependencias permitidas dentro del módulo, en una sola dirección:
 
@@ -1012,6 +1251,7 @@ puede decir: una pantalla que ven varios perfiles, con algo que es de uno solo.
 | `cases.declarePrescription` | Administrador y Abogado | Que se vea "Marcar prescripta" en el detalle de causa |
 | `cases.declarePrescriptionAnyCase` | Administrador | "Marcar prescripta" una causa de la que no es responsable (D-110). Un abogado, sólo las suyas |
 | `cases.operateAnyCase` | Administrador y Secretaría | "Modificar causa", "Dar de baja" y crear o reintentar la carpeta de cualquier causa (D-110). Un abogado, sólo las suyas; lo combina `caseOperation` |
+| `cases.actOnOrphanCase` | Administrador | Registrar, modificar y anular los actos de una causa huérfana (D-143). En las demás, sólo el responsable; lo combina `canActOnCase` |
 | `cases.downloadDocument` | Abogado y Secretaría | "Descargar" un documento que no es un expediente, en la tarjeta "Documentación" (D-103). El expediente lo descarga cualquiera |
 
 ```tsx
@@ -1041,8 +1281,8 @@ const canCreate = useCan('lawyers.create')   // de @/app/access/useCan
 
 **Lo que no es un permiso por rol no va en ninguna de las dos tablas.**
 Registrar un acto procesal o un acto interruptivo depende de la causa: sólo su
-abogado responsable (D-30). Se resuelve en la pantalla con
-`isResponsibleLawyer`.
+abogado responsable (D-30). Se resuelve en la pantalla con `canActOnCase`,
+que en una causa huérfana le suma `cases.actOnOrphanCase` (D-143).
 
 **Los roles de la sesión se mantienen al día.** Se guardan en el login, pero
 `AuthProvider` los vuelve a pedir al abrir la aplicación (`POST /auth/refresh`,
@@ -1077,20 +1317,29 @@ usuarios de prueba y sus contraseñas están en el README de los mocks.
 
 ## Problemas conocidos
 
-Al 08/11/2026. No se arreglan al paso: cada uno es de su dueño.
+Al 08/11/2026, con el 3 revisado el 09/11/2026 por V6 y el 1 y el 3
+actualizados el 13/11/2026 por la auditoría del front. No se arreglan al
+paso: cada uno es de su dueño.
 
-1. **`npm test`: pasan todos** (corrida del 08/11/2026). Los tests de prefetch
-   recortan el prefijo de la API con `normalizePath` del mock, así no dependen
-   del `VITE_API_URL` de cada `.env.local`. Los E2E no se corrieron en esta
-   revisión (el 05/11/2026 pasaban los 9).
+1. **`npm test`: pasan los 936** (14/11/2026, ya con los de todo el
+   Sprint 5). Corre con la mitad de los
+   núcleos por configuración (`maxWorkers: '50%'` en `vitest.config.ts`):
+   con todos fallaban tests al azar por tiempo. Aun así, en alguna corrida de
+   la suite entera falla por tiempo `tests/unit/app/pages.test.ts` o el
+   buscador de `UsersPage.test.tsx`; solos pasan
+   (`docs/auditoria-front/21-TANDA15_PERFILES.md`, "Arreglos"). Los tests de
+   prefetch recortan el prefijo de la API con `normalizePath` del mock, así
+   no dependen del `VITE_API_URL` de cada `.env.local`. Los 9 E2E pasan
+   (13/11/2026, después de la tanda 18 de la auditoría).
 2. **`src/features/deadlines/` no tiene pantallas.** La pantalla "Vencimientos"
    no es de ninguna historia (`DECISIONES.md` §3). Sólo tiene el atajo local de
    la campana (`deadlines/CAMBIOS.md`).
-3. **El rail dibuja dos cosas que el contrato deja afuera** (`DECISIONES.md`
-   §3): el ítem "Reportes" (`/reportes`), que no tiene ruta y da la página de
-   no encontrado, y la campana de "Notificaciones" de la barra superior
-   (`AppLayout.tsx`). La campana sólo hace algo en desarrollo, como atajo
-   para disparar la corrida diaria de los correos.
+3. **La campana de "Notificaciones"**, que el contrato deja afuera
+   (`DECISIONES.md` §3), **sólo se dibuja en desarrollo** (desde la auditoría
+   del front, H-08), como atajo para disparar la corrida diaria de los
+   correos (`AppLayout.tsx`). El ítem "Reportes" (`/reportes`) ya no está
+   oculto: desde HU43 (14/11/2026) tiene contrato, ruta y página
+   (`ReportsPage`, sólo `ADMINISTRATOR`).
 4. **Lint:** un warning, `react(only-export-components)` en
    `src/shared/components/ui/Icon.tsx:2`.
 5. **El alta todavía dice "Tribunal o dependencia".** V5 cambió el rótulo del
@@ -1110,6 +1359,14 @@ Al 08/11/2026. No se arreglan al paso: cada uno es de su dueño.
    Administrador sin otro rol no tiene la carpeta compartida en Drive (D-83),
    así que Drive le niega el acceso al abrir un documento. Se decidió dejarlo
    así (03/11/2026); "Descargar" sí sigue la regla (`cases.downloadDocument`).
+8. **"Vitest failed to find the runner" en todos los tests, en Windows**
+   (19/11/2026). Pasa cuando la terminal está en `c:\…` con la letra de
+   unidad en minúscula (la de VS Code a veces abre así): Node carga `vitest`
+   dos veces y el setup queda colgado de la copia equivocada. No es el
+   código, la memoria ni la caché. Se arregla entrando con mayúscula, por
+   ejemplo `cd C:\Users\…\vzcausas\frontend`, y volviendo a correr
+   (angular-cli #33559, vitest #9473). Si se corre la suite con poca RAM
+   libre, conviene `--maxWorkers=4`.
 
 ## Checklist de un módulo
 

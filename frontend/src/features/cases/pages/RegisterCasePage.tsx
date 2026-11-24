@@ -6,19 +6,19 @@ import { useGoBack } from '@/app/router/useGoBack'
 import { isApiError } from '@/shared/api/ApiError'
 import { Breadcrumbs, Button, Modal, PageHeader } from '@/shared/components/ui'
 import { useFocusFirstError } from '@/shared/hooks/useFocusFirstError'
+import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import type { SelectOption } from '@/shared/components/forms'
 import { formatPersonName } from '@/shared/lib/personName'
 import {
     ClientFormModal,
     formatClientName,
-    formatDocument,
     isValidClient,
     toClientFormErrors,
     toCreateClientBody,
-    useClients,
     useCreateClient,
     validateClient,
     type ClientFormErrors,
+    type Client,
     type ClientFormValues,
 } from '@/features/clients'
 import { useLawyers } from '@/features/lawyers'
@@ -26,20 +26,14 @@ import { useDocumentTemplates } from '@/features/documents'
 import { useCanAccess } from '@/app/access/useCanAccess'
 import {
     formatPrescription,
-    isValidLegalQualification,
-    LegalQualificationFormModal,
     shortQualificationName,
-    toCreateLegalQualificationBody,
-    toLegalQualificationFormErrors,
-    useCreateLegalQualification,
-    useLegalQualifications,
-    validateLegalQualification,
     JURISDICTION_LABELS,
-    type LegalQualificationErrors,
-    type LegalQualificationFormValues,
 } from '@/features/legal-params'
+import { clientOptionLabel, useClientOptions } from '@/features/cases/api/useClientOptions'
 import { useCreateCase } from '@/features/cases/api/useCreateCase'
+import { useQualificationOptions } from '@/features/cases/api/useQualificationOptions'
 import { CaseForm } from '@/features/cases/components/CaseForm'
+import { NewQualificationModal } from '@/features/cases/components/NewQualificationModal'
 import {
     CaseSummaryAside,
     type ChecklistItem,
@@ -93,7 +87,6 @@ const EMPTY_CLIENT: ClientFormValues = {
     phone: '',
     email: '',
 }
-const EMPTY_QUALIFICATION: LegalQualificationFormValues = { name: '', years: '', months: '0' }
 
 /** Qué modal está abierto: un solo estado, no dos booleanos que se contradicen. */
 type ModalState =
@@ -103,6 +96,7 @@ type ModalState =
     | null
 
 export function RegisterCasePage() {
+    usePageTitle('Registrar causa')
     const navigate = useNavigate()
     const toast = useToast()
     const { id: userId, lawyer: myLawyer } = useCurrentUser()
@@ -127,13 +121,17 @@ export function RegisterCasePage() {
        `validateCase` o del servidor, se lo lleva al primero. */
     const focusErrors = useFocusFirstError(formRef, errors)
 
-    const clientsQuery = useClients({ page: 1, limit: OPTIONS_LIMIT })
+    /* El cliente y las calificaciones se buscan en el servidor mientras se
+       escribe: el listado llega de a 100 y no alcanza para elegir entre todos.
+       Los elegidos se resuelven por su id (`useClientOptions`,
+       `useQualificationOptions`). */
+    const clientChoice = useClientOptions(values.clientId)
+    const qualificationChoice = useQualificationOptions(
+        values.legalQualifications.map((q) => q.legalQualificationId),
+    )
     const lawyersQuery = useLawyers({ page: 1, limit: OPTIONS_LIMIT })
-    const qualificationsQuery = useLegalQualifications({ page: 1, limit: OPTIONS_LIMIT })
 
-    const clients = clientsQuery.data?.data ?? []
     const lawyers = lawyersQuery.data?.data ?? []
-    const qualifications = qualificationsQuery.data?.data ?? []
 
     /* "6 modelos parametrizados para el fuero Penal": basta con el total, así
        que se pide uno solo (V4 §3.10, "Cómo lo usa el prototipo"). */
@@ -167,43 +165,30 @@ export function RegisterCasePage() {
 
     /* ---------------- opciones de los selects ---------------- */
 
-    const clientOptions: SelectOption[] = clients.map((c) => ({
-        value: String(c.id),
-        label: `${formatClientName(c)} · ${formatDocument(c)}`,
-    }))
-
     /* Si quien registra es abogado, su ficha va primero, con "(asignarme a mí)". */
     const lawyerOptions: SelectOption[] = buildLawyerOptions(lawyers, myLawyer?.id ?? null)
 
     /** Una calificación ya elegida deja de ofrecerse: no puede repetirse (D-28). */
-    const chosen = new Set(values.legalQualifications.map((q) => q.legalQualificationId))
-    const qualificationOptions: SelectOption[] = qualifications
-        .filter((q) => !chosen.has(q.id))
-        .map((q) => ({
-            value: String(q.id),
-            label: `${q.name} · ${formatPrescription(q.prescriptionMonths)}`,
-        }))
-
-    /* Recién con el listado completo se puede decir que una calificación no
-       está: mientras carga, o mientras muestra el de antes, faltarían todas. */
-    const qualificationsLoaded = qualificationsQuery.isSuccess && !qualificationsQuery.isPlaceholderData
-
     /**
-     * Las calificaciones elegidas, con su nombre y su plazo: se arma cruzando
-     * lo que guarda el formulario con lo que devolvió el listado. Una recién
-     * registrada aparece en cuanto llega el `GET` que invalidó su alta.
-     *
-     * Una elegida que el listado ya no trae se dio de baja (o venía en un
-     * borrador): queda como fila "dada de baja", para que se pueda quitar.
+     * Las calificaciones elegidas, con su nombre y su plazo. Cada una se pide
+     * por su id: una que el servidor ya no tiene (se dio de baja, o venía en
+     * un borrador viejo) queda como fila "dada de baja", para que se pueda
+     * quitar. Mientras llega la respuesta, la fila todavía no se dibuja.
      */
     const selectedQualifications: SelectedQualification[] = values.legalQualifications
         .map((chosenQ): SelectedQualification | null => {
-            const q = qualifications.find((item) => item.id === chosenQ.legalQualificationId)
-            if (q) return { id: q.id, name: q.name, prescriptionMonths: q.prescriptionMonths, offenseDate: chosenQ.offenseDate }
-            if (qualificationsLoaded) return { id: chosenQ.legalQualificationId, unavailable: true, offenseDate: chosenQ.offenseDate }
+            const found = qualificationChoice.lookup(chosenQ.legalQualificationId)
+            if (found.status === 'found') {
+                const { id, name, prescriptionMonths } = found.qualification
+                return { id, name, prescriptionMonths, offenseDate: chosenQ.offenseDate }
+            }
+            if (found.status === 'missing') {
+                return { id: chosenQ.legalQualificationId, unavailable: true, offenseDate: chosenQ.offenseDate }
+            }
             return null
         })
         .filter((q): q is SelectedQualification => q !== null)
+
     const availableQualifications = selectedQualifications.filter(
         (q): q is AvailableQualification => !q.unavailable,
     )
@@ -240,7 +225,7 @@ export function RegisterCasePage() {
 
     /* ---------------- el resumen del alta ---------------- */
 
-    const client = clients.find((c) => String(c.id) === values.clientId) ?? null
+    const client = clientChoice.selected
     const criminal = values.jurisdiction === 'CRIMINAL'
 
     const caption = suggestedCaption({
@@ -359,10 +344,20 @@ export function RegisterCasePage() {
                         setValues((current) => changeCreateFolder(current, createFolder))
                     }
                     templatesNote={templatesNote}
-                    clientOptions={clientOptions}
+                    clientOptions={clientChoice.options}
+                    clientLabel={client ? clientOptionLabel(client) : undefined}
+                    onClientSearch={clientChoice.onSearch}
+                    clientsLoading={clientChoice.loading}
+                    clientsNote={clientChoice.note}
+                    clientsFailed={clientChoice.failed}
                     lawyerOptions={lawyerOptions}
+                    lawyersFailed={lawyersQuery.isError}
                     selectedQualifications={selectedQualifications}
-                    qualificationOptions={qualificationOptions}
+                    qualificationOptions={qualificationChoice.options}
+                    onQualificationSearch={qualificationChoice.onSearch}
+                    qualificationsLoading={qualificationChoice.loading}
+                    qualificationsNote={qualificationChoice.note}
+                    qualificationsFailed={qualificationChoice.failed}
                     onAddQualification={addQualification}
                     onRemoveQualification={removeQualification}
                     onOffenseDateChange={changeOffenseDate}
@@ -400,15 +395,15 @@ export function RegisterCasePage() {
             )}
             {modal?.kind === 'client' && (
                 <NewClient
-                    onDone={(id) => {
-                        changeValue('clientId', String(id))
+                    onDone={(created) => {
+                        changeValue('clientId', String(created.id))
                         setModal(null)
                     }}
                     onCancel={() => setModal(null)}
                 />
             )}
             {modal?.kind === 'qualification' && (
-                <NewQualification
+                <NewQualificationModal
                     onDone={(id) => {
                         addQualification(id)
                         setModal(null)
@@ -489,7 +484,7 @@ function RecoverDraft({ onRecover, onDiscard }: { onRecover: () => void; onDisca
 }
 
 /** "Registrar cliente nuevo": el modal de `clients`, que ya trae su modo `fromCase`. */
-function NewClient({ onDone, onCancel }: { onDone: (id: number) => void; onCancel: () => void }) {
+function NewClient({ onDone, onCancel }: { onDone: (client: Client) => void; onCancel: () => void }) {
     const toast = useToast()
     const [values, setValues] = useState<ClientFormValues>(EMPTY_CLIENT)
     const [errors, setErrors] = useState<ClientFormErrors>({})
@@ -503,7 +498,7 @@ function NewClient({ onDone, onCancel }: { onDone: (id: number) => void; onCance
         create.mutate(toCreateClientBody(values), {
             onSuccess: (client) => {
                 toast('success', `Cliente ${formatClientName(client)} registrado.`)
-                onDone(client.id)
+                onDone(client)
             },
             onError: (error) => {
                 if (!isApiError(error)) throw error
@@ -526,57 +521,6 @@ function NewClient({ onDone, onCancel }: { onDone: (id: number) => void; onCance
 
     return (
         <ClientFormModal
-            values={values}
-            errors={errors}
-            fromCase
-            saving={create.isPending}
-            onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
-            onConfirm={submit}
-            onCancel={onCancel}
-        />
-    )
-}
-
-/** "Registrar calificación nueva": el modal de `legal-params`, en su modo `fromCase`. */
-function NewQualification({ onDone, onCancel }: { onDone: (id: number) => void; onCancel: () => void }) {
-    const toast = useToast()
-    const [values, setValues] = useState<LegalQualificationFormValues>(EMPTY_QUALIFICATION)
-    const [errors, setErrors] = useState<LegalQualificationErrors>({})
-    const create = useCreateLegalQualification()
-
-    function submit() {
-        const found = validateLegalQualification(values)
-        setErrors(found)
-        if (!isValidLegalQualification(found)) return
-
-        create.mutate(toCreateLegalQualificationBody(values), {
-            onSuccess: (qualification) => {
-                toast(
-                    'success',
-                    `Calificación registrada · prescripción ${formatPrescription(qualification.prescriptionMonths)}.`,
-                )
-                onDone(qualification.id)
-            },
-            onError: (error) => {
-                if (!isApiError(error)) throw error
-                if (error.isValidation) {
-                    /* El servidor informa el plazo como `prescriptionMonths` y el
-                       formulario lo pide en años y meses: el mapa lo lleva a los años. */
-                    const fieldErrors = toLegalQualificationFormErrors(error.details)
-                    if (!isValidLegalQualification(fieldErrors)) {
-                        setErrors(fieldErrors)
-                        return
-                    }
-                    // Un 400 sin ningún campo que marcar no puede quedar mudo.
-                }
-                toast('error', error.message)
-            },
-        })
-    }
-
-    return (
-        <LegalQualificationFormModal
-            mode="create"
             values={values}
             errors={errors}
             fromCase

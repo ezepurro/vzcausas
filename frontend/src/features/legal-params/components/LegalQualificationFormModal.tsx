@@ -43,7 +43,7 @@ export function LegalQualificationFormModal({
             label: 'Nombre de la calificación legal',
             required: true,
             placeholder: 'Ej. Hurto simple — art. 162 CP',
-            note: 'Con el artículo después de la raya: la carátula sugerida usa sólo la parte de adelante.',
+            note: 'Con el artículo después de la raya: la carátula sugerida usa solo la parte de adelante.',
             maxLength: LEGAL_QUALIFICATION_MAX_LENGTH.name,
             error: errors.name,
         },
@@ -81,7 +81,8 @@ export function LegalQualificationFormModal({
             }
             note={
                 !creating && activeCases > 0
-                    ? `La usan ${activeCases === 1 ? '1 causa activa' : `${activeCases} causas activas`}. Cambiar el plazo recalcula su prescripción.`
+                    // El texto del prototipo (CA-49.4).
+                    ? `Se usa en ${activeCases === 1 ? '1 causa' : `${activeCases} causas`}. Cambiar el plazo recalcula su prescripción.`
                     : undefined
             }
             fields={fields}

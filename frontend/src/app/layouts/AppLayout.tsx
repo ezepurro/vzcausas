@@ -21,6 +21,7 @@ import { canAccess, matchRoute } from '@/app/access/access'
 import { useHomeRoute } from '@/app/access/useHomeRoute'
 import { preloadSection } from '@/app/router/pages'
 import { NavigationProgress } from '@/app/layouts/NavigationProgress'
+import { BackgroundTaskTray } from '@/app/layouts/BackgroundTaskTray'
 import { useHoverIntent } from '@/shared/hooks/useHoverIntent'
 
 /**
@@ -63,6 +64,7 @@ const GROUPS: RailGroup[] = [
             { id: '/abogados', label: 'Abogados', icon: 'lawyers' },
             { id: '/estados-y-plazos', label: 'Estados y plazos', icon: 'timeLimits' },
             { id: '/calificaciones-legales', label: 'Calificaciones legales', icon: 'qualifications' },
+            // El reporte mensual de gestión (HU43, V6 §3.13): solo el Administrador (CA-43.1).
             { id: '/reportes', label: 'Reportes', icon: 'reports' },
         ],
     },
@@ -91,7 +93,7 @@ export function AppLayout() {
     const groups = GROUPS
         .map((group) => ({
             ...group,
-            items: group.items.filter((item) => canAccess(user.roles, item.id)),
+            items: group.items.filter((item) => !item.hidden && canAccess(user.roles, item.id)),
         }))
         .filter((group) => group.items.length > 0)
 
@@ -163,14 +165,20 @@ export function AppLayout() {
                     <>
                     {/* Mientras se descarga la pantalla de destino (`lazy`). */}
                     <NavigationProgress />
-                    <div className="vz-topbar__right">
-                        <IconButton
-                            name="notifications"
-                            label="Notificaciones"
-                            disabled={dailyRun.isPending}
-                            onClick={DAILY_RUN_ENABLED ? runDailyNotifications : undefined}
-                        />
-                    </div>
+                    {/* La campana sólo se dibuja donde hace algo: el atajo de
+                        desarrollo para la corrida diaria. En producción era
+                        un botón muerto en todas las pantallas, y el contrato
+                        deja las notificaciones afuera (H-08). */}
+                    {DAILY_RUN_ENABLED && (
+                        <div className="vz-topbar__right">
+                            <IconButton
+                                name="notifications"
+                                label="Notificaciones"
+                                disabled={dailyRun.isPending}
+                                onClick={runDailyNotifications}
+                            />
+                        </div>
+                    )}
                     </>
             }
             railFooter={
@@ -184,6 +192,9 @@ export function AppLayout() {
         >
             <Outlet />
         </AppShell>
+
+        {/* Lo que sigue en curso mientras se cambia de pantalla (expediente, carpeta). */}
+        <BackgroundTaskTray />
 
         {changingPassword && (
             <ChangePasswordModal onClose={() => setChangingPassword(false)} />

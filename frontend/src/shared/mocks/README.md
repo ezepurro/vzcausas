@@ -1,22 +1,53 @@
 # Mocks — API simulada
 
-Implementación en memoria de `docs/Api-Contract/API_CONTRACT_V5.md` (Sprint 4,
-con la revisión del 27/10/2026): los endpoints del contrato, con sus códigos de
-error, su paginación, sus filtros, sus permisos por perfil y sus bajas
-lógicas. Sirve para desarrollar pantallas sin backend levantado y para tener
-fixtures estables en los tests.
+Implementación en memoria de `docs/Api-Contract/API_CONTRACT_V6.md` (Sprint 5,
+con la revisión del 16 y 17/11/2026): los endpoints del contrato, con sus
+códigos de error, su paginación, sus filtros, sus permisos por perfil y sus
+bajas lógicas. Sirve para desarrollar pantallas sin backend levantado y para
+tener fixtures estables en los tests.
 
-**Está entero**: lo del Sprint 3 ([Lo que suma el Sprint 3](#lo-que-suma-el-sprint-3-v4))
-y lo del Sprint 4, que es modificar y dar de baja una causa, la carátula,
+**Está entero**: lo del Sprint 3 ([Lo que suma el Sprint 3](#lo-que-suma-el-sprint-3-v4)),
+lo del Sprint 4, que es modificar y dar de baja una causa, la carátula,
 modificar un acto procesal, los documentos de la causa y el expediente
-([Lo que suma el Sprint 4](#lo-que-suma-el-sprint-4-v5)).
+([Lo que suma el Sprint 4](#lo-que-suma-el-sprint-4-v5)), y lo del Sprint 5,
+detallado abajo.
 
-> **`tests/unit/contract/endpoints.test.ts` está en rojo** hasta que
-> `docs/openapi` sume cinco endpoints de V5 que el mock implementa y la
-> especificación todavía no: `GET /cases/{caseId}/cover`,
-> `GET /cases/{caseId}/documents`, `GET /cases/{caseId}/documents/{documentId}/file`,
-> `PATCH /cases/{caseId}/procedural-acts/{actId}` y
-> `POST /cases/{caseId}/case-files`.
+> **V6 (09/11/2026).** El contrato vigente pasa a ser
+> `docs/Api-Contract/API_CONTRACT_V6.md`. Del Sprint 5 ya están `PATCH` y
+> `DELETE /clients/{clientId}` (HU10, HU11; 14/11/2026): con el nombre nuevo
+> cambia el comienzo `APELLIDO, Nombres` de la carátula de sus causas (D-130),
+> y la baja de un cliente con causas activas responde
+> `409 CLIENT_HAS_ACTIVE_CASES` (`GÓMEZ`, 1). `JUÁREZ` (18) no tiene causas y
+> `ESCUDERO` (13) tiene sólo una en "Prescripta": las dos se pueden dar de
+> baja. También `PATCH` y `DELETE /document-templates/{templateId}` (HU36,
+> HU37; 14/11/2026): sumar un fuero o reemplazar el archivo con Drive caído
+> responde `502` y no cambia nada; el nombre es único sólo entre los modelos
+> vigentes, así que el del modelo 13 ("Amparo por mora de la
+> administración", dado de baja) se puede usar (D-139), también en el alta.
+> También `DELETE /cases/{caseId}/procedural-acts/{actId}` (HU29; 14/11/2026):
+> la anulación es lógica (`active: false`, con el motivo, quién y cuándo en
+> `annulment`), el acto deja de existir para el cliente y el estado de la causa
+> se recalcula solo, porque sale de `actsOf` (D-124, D-99). Se prueba con
+> `mrios` sobre la causa 1 (vuelve al acto anterior), la 9 (anular "Archivada"
+> la reabre) o la 17; en la 10, prescripta, responde `422`.
+> También `DELETE /lawyers/{lawyerId}` con el reparto de V6 (HU15;
+> 14/11/2026): cada causa activa va en `reassignments`, las terminales no se
+> reparten, una activa que falta responde `409 LAWYER_HAS_DEPENDENCIES`, y el
+> usuario vinculado ya no bloquea (D-123, D-133): pierde el perfil Abogado o,
+> si era el único, se da de baja. Se prueba con Peralta (4): las causas 2 y 11
+> activas, la 21 terminal, y el usuario `iperalta`. Y `GET /reports/monthly`
+> y `GET /reports/monthly/file` (HU43; 14/11/2026): el reporte se calcula en
+> cada pedido desde la base, desde enero de 2026 (`REPORTS_AVAILABLE_FROM`),
+> y el PDF es mínimo (`pdf.ts`).
+> **Revisión de V6 del 16 y 17/11/2026** (19/11/2026): causa huérfana (D-143),
+> `unassigned` en el reparto, en `GET /cases` y en el reporte (D-145), y
+> los cambios de responsable en la línea de vida (D-147). Ver
+> [Lo que suma la revisión de V6 del 16 y 17/11/2026](#lo-que-suma-la-revisión-de-v6-del-16-y-17112026).
+> **Del Sprint 5 está todo.**
+
+> **`tests/unit/contract/endpoints.test.ts` está en verde** (14/11/2026): el
+> mock y `docs/openapi` tienen los mismos endpoints, también el `DELETE` de
+> actos (HU29).
 Lo que V4 sacó del contrato tampoco está: los avisos por correo son
 configuración del servidor (D-79) y el adjunto de la cédula quedó fuera del
 sprint (§8.3).
@@ -161,7 +192,7 @@ Un usuario con varios roles pasa si el rol pedido está entre ellos.
 | Registrar un cliente | Cualquier usuario autenticado |
 | Registrar una causa | Cualquier usuario autenticado |
 | Modificar y dar de baja una causa; crear o reintentar su carpeta | El abogado responsable, `ADMINISTRATOR` o `SECRETARY` (D-110) |
-| Registrar o modificar un acto procesal y previsualizar su vencimiento | El abogado responsable (actual) de la causa |
+| Registrar, modificar o anular un acto procesal y previsualizar su vencimiento | El abogado responsable (actual) de la causa |
 | Leer la línea de vida y los actos de una causa | Cualquier usuario autenticado |
 | Ver la carátula, listar los documentos y generar el expediente | Cualquier usuario autenticado |
 | Descargar un documento de la causa | `LAWYER` o `SECRETARY`; el expediente, cualquier usuario autenticado (D-103) |
@@ -180,6 +211,12 @@ compara la ficha del usuario (`lawyerId`) con el responsable de la causa, y
 quien no lo es recibe "Solo el abogado responsable de la causa puede registrar
 actos procesales." Para saber con quién probar una causa, mirá su
 `responsibleLawyer`; las cuentas de cada abogado están en `fixtures.ts`.
+
+**La excepción es la causa huérfana** (D-143): no tiene responsable, y sus
+actos (procesales e interruptivos, también `deadline-preview`, modificar y
+anular) los opera sólo un `ADMINISTRATOR`, aunque no tenga ficha
+(`supervision`). Ningún abogado. Lo resuelve `canActOnCase` en
+`handlers.ts`.
 
 ---
 
@@ -284,6 +321,13 @@ tableros y los conteos, y su SAC se puede volver a usar.
 acto que nunca se modificó los trae en `null`. El estado de la causa no se
 escribe: se recalcula en la próxima lectura con el acto de fecha más reciente.
 
+**Anular un acto** (V6, HU29) lo deja en `active: false` y guarda el motivo,
+quién y cuándo en `annulment` (no se devuelven). `actsOf` sólo devuelve los
+vigentes, así que el acto sale del listado y de la línea de vida, su `GET` y
+su `PATCH` responden `404 PROCEDURAL_ACT_NOT_FOUND`, y el estado, el
+vencimiento y los tableros salen del acto vigente más reciente: sin ninguno, la
+causa vuelve a "Iniciada".
+
 **La carátula y el expediente son PDF de verdad** (`pdf.ts`), mínimos: el texto
 de cada recuadro en su orden, sin logo, sin acentos. Alcanzan para la vista
 previa, la impresión y para ver qué datos van en cada recuadro.
@@ -301,6 +345,29 @@ porque su unicidad es "entre los vigentes".
 
 `supervision` es administrador y **no tiene ficha**: es el caso que prueba que
 la matrícula la pide el rol `LAWYER` y no el administrativo.
+
+### Lo que suma la revisión de V6 del 16 y 17/11/2026
+
+Causa huérfana (D-143, D-145) y cambio de responsable en la línea de vida
+(D-147).
+
+- **Ninguna semilla es huérfana.** Como en el backend, se llega dando de baja
+  a un abogado y dejando una causa "Sin asignar": `DELETE /lawyers/4` con
+  `{ "reassignments": [{ "caseId": 2, "unassigned": true }, { "caseId": 11, "responsibleLawyerId": 5 }] }`.
+  La causa queda con `responsibleLawyerId: null`, `orphanedAt` y la carpeta en
+  `/VZ Causas/Causas/Sin asignar/{fuero}/`. En los tests, `orphanCase(id)`
+  de `tests/setup/orphan.ts` la arma directo sobre la base.
+- **`GET /cases?unassigned=true`** lista sólo las huérfanas.
+- **`PATCH /cases/{id}`** con un `responsibleLawyerId` vigente la reasigna y
+  borra `orphanedAt`; con `null`, `400`.
+- **Los tableros no las cuentan** (C-49, abierto). **El reporte mensual** sí:
+  van en `unassigned`, fuera del promedio, el mínimo y el máximo, y las
+  alertas de prescripción las traen con `responsibleLawyer` en `null`.
+- **Cambios de responsable** (`db.responsibleChanges`): los registran
+  `PATCH /cases/{id}` (`MANUAL`) y `DELETE /lawyers/{id}`
+  (`LAWYER_REMOVAL`), sólo si el responsable cambia de verdad. La línea de
+  vida los devuelve como `RESPONSIBLE_LAWYER_CHANGE`, con `kind` calculado y
+  los abogados como son hoy. La semilla no trae: son sólo hacia adelante.
 
 ### Los vencimientos son relativos a hoy
 
@@ -398,6 +465,8 @@ Para tener el recurso como lo devuelve la API están los serializadores de
 | `POST` | `/clients` | 201, 400, 401, 409 |
 | `GET` | `/clients` | 200, 400, 401 |
 | `GET` | `/clients/{clientId}` | 200, 400, 401, 404 |
+| `PATCH` | `/clients/{clientId}` | 200, 400, 401, 404, 409 |
+| `DELETE` | `/clients/{clientId}` | 204, 400, 401, 404, 409 |
 | `POST` | `/cases` | 201, 400, 401, 409 |
 | `GET` | `/cases` | 200, 400, 401 |
 | `GET` | `/cases/custom-states` | 200, 400, 401 |
@@ -407,6 +476,7 @@ Para tener el recurso como lo devuelve la API están los serializadores de
 | `GET` | `/cases/{caseId}/cover` | 200 (PDF), 400, 401, 404 |
 | `POST` | `/cases/{caseId}/procedural-acts` | 201, 400, 401, 403, 404, 422 |
 | `PATCH` | `/cases/{caseId}/procedural-acts/{actId}` | 200, 400, 401, 403, 404, 422 |
+| `DELETE` | `/cases/{caseId}/procedural-acts/{actId}` (V6, HU29) | 204, 400, 401, 403, 404, 422 |
 | `GET` | `/cases/{caseId}/documents` | 200, 400, 401, 404, 502 |
 | `GET` | `/cases/{caseId}/documents/{documentId}/file` | 200 (archivo), 400, 401, 403, 404, 502 |
 | `POST` | `/cases/{caseId}/case-files` | 201, 400, 401, 404, 422, 502 |
@@ -422,6 +492,8 @@ Para tener el recurso como lo devuelve la API están los serializadores de
 | `POST` | `/document-templates` | 201, 400, 401, 403, 409, 413, 502 |
 | `GET` | `/document-templates` | 200, 400, 401, 403 |
 | `GET` | `/document-templates/{templateId}` | 200, 400, 401, 403, 404 |
+| `PATCH` | `/document-templates/{templateId}` | 200, 400, 401, 403, 404, 409, 413, 502 |
+| `DELETE` | `/document-templates/{templateId}` | 204, 400, 401, 403, 404 |
 | `GET` | `/document-templates/{templateId}/file` | 200 (archivo), 400, 401, 403, 404, 502 |
 | `GET` | `/dashboards/lawyer` | 200, 401, 403 |
 | `GET` | `/dashboards/administrator` | 200, 401, 403 |
@@ -507,7 +579,7 @@ de servir en el acto.
 | `401` renovación | `POST /auth/refresh` con la sesión ya revocada (`db.sessions.clear()`) → `UNAUTHENTICATED` |
 | `403` | `mrios` o `gestion` en cualquier endpoint de `/users`, o escribiendo abogados; cualquiera que no sea el abogado responsable registrando un acto o pidiendo `deadline-preview`: `gestion`, `supervision`, o `mrios` y `fvazquez` sobre la causa 7, que lleva `mferreyra` |
 | `404` | `GET /users/999`, `GET /cases/999`; también los que existen pero están dados de baja: `GET /users/22`, `GET /clients/8`, `GET /legal-qualifications/9` |
-| `409` | crear un usuario con `username: "fvazquez"` o con un email ya usado; vincular un abogado que ya tiene cuenta; crear un abogado con `1-28114`; dar de baja el usuario 3, 4 o 5; dar de baja un abogado con cuenta o con causas (del 1 al 8); crear un estado procesal o una calificación con un nombre que ya existe, o un estado que se llame "Iniciada"; registrar un cliente con el DNI `34812905` (un pasaporte con ese número no choca: la unicidad es por tipo); registrar una causa con el SAC `13284571` |
+| `409` | crear un usuario con `username: "fvazquez"` o con un email ya usado; vincular un abogado que ya tiene cuenta; crear un abogado con `1-28114`; dar de baja el usuario 3, 4 o 5; dar de baja un abogado con cuenta o con causas (del 1 al 8; es la regla de V5, que V6 cambia); crear un estado procesal o una calificación con un nombre que ya existe, o un estado que se llame "Iniciada"; registrar un cliente con el DNI `34812905` (un pasaporte con ese número no choca: la unicidad es por tipo); registrar una causa con el SAC `13284571` |
 | `422` | crear un usuario `LAWYER` sin ficha profesional, o uno sin rol `LAWYER` **con** ficha; dar de baja o degradar el usuario 1; contraseña actual incorrecta en `PATCH /auth/password`; registrar un acto en la causa 9, 10 o 21 → `CASE_IN_TERMINAL_STATE` |
 | `500` / red | `configureMocks({ forceFailure: 500 })` / `configureMocks({ forceFailure: 'network' })` |
 | `400`, Sprint 3 | un acto interruptivo sin nombre, con fecha futura o con observaciones de más de 2000 caracteres; marcar prescripta sin resolución o con fecha futura; un modelo sin nombre, sin fuero, sin archivo o con un archivo que no es `.docx`; `POST /cases` con `createFolder: false` y `copyTemplates: true`; un dato de otro fuero en el alta (`clientDetained` en un amparo, `harmfulActDate` en el penal…); un amparo con `harmfulActDate` sin `harmfulActTermDays` o sin `harmfulActTermDayType`, o con `harmfulActRenews` sin `harmfulActRenewalDays`; un usuario o un abogado sin `lastName` o sin `firstName` |
@@ -518,11 +590,13 @@ de servir en el acto.
 | `413` | un archivo de más de 10 MB (`MAX_FILE_BYTES`) |
 | `422`, Sprint 3 | acto interruptivo o marca de prescripción fuera del penal (causas 2, 3, 22…) → `PRESCRIPTION_NOT_APPLICABLE`; marcar prescripta la causa 23, penal sin calificaciones → `PRESCRIPTION_NOT_APPLICABLE` con "La causa no tiene calificaciones legales: no puede prescribir." (D-74); cualquiera de los dos sobre una causa terminal (9, 10, 21) → `CASE_IN_TERMINAL_STATE`; `PATCH` o `DELETE /procedural-states/10` → `PROCEDURAL_STATE_PROTECTED` |
 | `502` | `db.failures.documentStorage = true` (Drive caído: carpeta, alta y descarga de modelos). La carpeta queda en `ERROR`. Se vuelve a `false` con `resetMockDb()` |
-| `400`, Sprint 4 | `PATCH /cases/1` con `jurisdiction` o con `clientId` (D-111), con un campo que no está en la tabla, vacío (`{}`), con `sacNumber: null` sin `startDate: null`, con `legalQualifications` en una causa que no es penal (2, 3…); `DELETE /cases/{id}` con un `reason` de más de 500 caracteres; `GET /cases/1/cover?disposition=x`; modificar un acto dejando `notificationDate` antes del `actDate` nuevo, o con estado de la tabla y escrito a mano a la vez; `POST /cases/1/case-files` sin documentos, con el expediente `Expediente_13284571_v1.pdf` o con un id de otra causa; `cover.opposingParty` en una causa que no es penal; `PATCH /lawyers/4` con `lastName: null` o `firstName: "Dr. Ignacio"` |
-| `403`, Sprint 4 | modificar un acto sin ser el responsable actual (`fvazquez` sobre la causa 1); descargar un documento que no es un expediente como `supervision` (Administrador sin otro rol). El expediente sí lo descarga |
-| `404`, Sprint 4 | cualquier pedido sobre una causa dada de baja → `CASE_NOT_FOUND`; un acto de otra causa → `PROCEDURAL_ACT_NOT_FOUND`; descargar un documento de la causa 2 pidiéndolo por la 1, o uno inexistente → `DOCUMENT_NOT_FOUND` |
+| `400`, Sprint 4 | `PATCH /cases/1` con `jurisdiction` o con `clientId` (D-111), con un campo que no está en la tabla, vacío (`{}`), con `sacNumber: null` sin `startDate: null`, con `legalQualifications` en una causa que no es penal (2, 3…); `DELETE /cases/{id}` o (V6) `DELETE /cases/{id}/procedural-acts/{actId}` con un `reason` de más de 500 caracteres; `GET /cases/1/cover?disposition=x`; modificar un acto dejando `notificationDate` antes del `actDate` nuevo, o con estado de la tabla y escrito a mano a la vez; `POST /cases/1/case-files` sin documentos, con el expediente `Expediente_13284571_v1.pdf` o con un id de otra causa; `cover.opposingParty` en una causa que no es penal; `PATCH /lawyers/4` con `lastName: null` o `firstName: "Dr. Ignacio"` |
+| `403`, Sprint 4 | modificar o (V6) anular un acto sin ser el responsable actual (`fvazquez` sobre la causa 1); descargar un documento que no es un expediente como `supervision` (Administrador sin otro rol). El expediente sí lo descarga |
+| `404`, Sprint 4 | cualquier pedido sobre una causa dada de baja → `CASE_NOT_FOUND`; un acto de otra causa o (V6) ya anulado → `PROCEDURAL_ACT_NOT_FOUND`; descargar un documento de la causa 2 pidiéndolo por la 1, o uno inexistente → `DOCUMENT_NOT_FOUND` |
 | `409`, Sprint 4 | `PATCH /cases/1` con el SAC de otra causa vigente (`12907344`). El de una causa dada de baja no choca |
-| `422`, Sprint 4 | causa 10: `PATCH` con `legalQualifications` o modificar uno de sus actos → `CASE_IN_TERMINAL_STATE`; expediente de las causas 11, 22 o 23 → `CASE_FOLDER_NOT_AVAILABLE`; expediente con la "Planilla de gastos" de la causa 1 → `DOCUMENT_NOT_CONVERTIBLE` |
+| `422`, Sprint 4 | causa 10: `PATCH` con `legalQualifications`, o modificar o (V6) anular uno de sus actos → `CASE_IN_TERMINAL_STATE`; expediente de las causas 11, 22 o 23 → `CASE_FOLDER_NOT_AVAILABLE`; expediente con la "Planilla de gastos" de la causa 1 → `DOCUMENT_NOT_CONVERTIBLE` |
+| `400`, revisión del 16/11/2026 (D-143) | `GET /cases?unassigned=true&responsibleLawyerId=3` o `?unassigned=si` → `INVALID_REQUEST` con `details.unassigned`; `DELETE /lawyers/4` con una entrada que lleva `responsibleLawyerId` y `unassigned`, ninguno de los dos, o `unassigned: false` → `VALIDATION_ERROR` con `details.reassignments` (un solo texto); `PATCH /cases/1` con `responsibleLawyerId: null` |
+| `403`, revisión del 16/11/2026 (D-143) | en una causa huérfana, cualquier usuario sin `ADMINISTRATOR` registrando, modificando o anulando un acto, o pidiendo `deadline-preview`: `mrios` y `gestion` reciben `403`; `supervision` y `fvazquez` pasan |
 | `502`, Sprint 4 | con `db.failures.documentStorage`: la lista de documentos, la descarga y el expediente (que no consume el número de versión) |
 
 #### Subir y descargar archivos

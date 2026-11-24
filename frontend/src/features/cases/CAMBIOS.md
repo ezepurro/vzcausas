@@ -5,6 +5,228 @@ contrato.
 
 ---
 
+## 2026-11-19 — Los filtros del listado se conservan
+
+**Pedido:** Luciano Cipolla. Elegir un filtro, entrar a una causa y volver
+obligaba a elegirlo de nuevo: los filtros vivían en el estado de
+`CasesPage`, que se pierde al salir de la pantalla.
+
+**Ahora:** la búsqueda, el fuero, el responsable, el estado, "Solo con plazo
+por vencer" y la página van en la URL
+(`/causas?responsable=3&fuero=CRIMINAL&pagina=2`), con
+`hooks/useCaseFilters.ts`, el molde de `dashboard/hooks/useDashboardFilters`.
+Sobreviven a la flecha del detalle, al atrás del navegador y a recargar. Un
+valor que no se entiende se ignora. Escribe con `replace`: tocar un filtro no
+suma una entrada al historial. Las reglas de siempre siguen: cada cambio
+vuelve a la página 1, y "Limpiar filtros" deja el buscador como está.
+
+**Cómo vuelve cada camino** (decisión de Luciano Cipolla):
+
+| Desde | Al listado |
+|---|---|
+| Flecha del detalle, atrás del navegador | Con los filtros |
+| Miga "Causas" del detalle, de "Registrar acto procesal" y de "Generar expediente"; y al dar de baja la causa | Con los filtros: el último listado de la pestaña (`utils/casesListPath.ts`, en `sessionStorage`) |
+| "Causas" del menú lateral | Limpio, para empezar de cero (como Inicio, CA-41.7) |
+
+Tests: `components/cases/CasesPage.test.tsx` ("filtros que se conservan") y
+`unit/cases/casesListPath.test.ts`.
+
+## 2026-11-19 — Causa huérfana (D-143) y cambio de responsable en la línea de vida (D-147)
+
+Revisión de V6 del 16/11/2026 y del 17/11/2026 (`feat/orphan-cases` del
+backend). Una causa **huérfana** quedó sin abogado responsable al dar de baja
+a su abogado (V6 §4, "Causa huérfana"): `responsibleLawyer` en `null` y
+`orphanedAt`. El contrato fija los datos y los permisos; la pantalla no está
+en el prototipo, y esto es lo que se decidió (Luciano Cipolla):
+
+- **"Sin asignar"** donde va el nombre del responsable: encabezado, tabla y
+  tarjeta de la carpeta (`responsibleLabel`, `UNASSIGNED_LABEL`).
+- **Aviso en el detalle**, arriba de la barra de prescripción: "Esta causa no
+  tiene abogado responsable desde el …. Sus plazos y su prescripción siguen
+  corriendo.", con "Asignar responsable" para quien la opera. Desde el
+  22/11/2026 el aviso va sin recuadro ni fondo amarillo (solo el texto), y
+  "Asignar responsable" abre un diálogo propio con sólo el select del
+  abogado (`AssignResponsibleModal`), no todo "Modificar causa": guarda con
+  `PATCH /cases/{caseId}` y sólo `responsibleLawyerId`, con el aviso
+  "Responsable asignado. El cambio queda asentado con usuario y fecha.".
+  Desde "Modificar causa" también se puede reasignar.
+- **Quién la opera** (V6 §4): la modifican, la reasignan y la dan de baja el
+  Administrador y la Secretaría (`caseOperation`, sin cambios). **Sus actos,
+  procesales e interruptivos, sólo el Administrador**, aunque no tenga ficha
+  de abogado: acción `cases.actOnOrphanCase` en `ACTION_ACCESS`, combinada en
+  `canActOnCase`. Ningún abogado, ni el que la llevaba. Es la única excepción
+  a D-30. Las notas de los botones deshabilitados lo dicen (`caseActors`):
+  "En una causa sin responsable, solo el Administrador registra actos.".
+- **"Modificar causa"** de una huérfana arranca con el responsable vacío y la
+  opción "Seleccionar responsable…" (sólo ahí: sin ella el navegador
+  mostraba elegido al primer abogado). Si se cambia otro dato, pide elegir
+  uno: `PATCH` con `responsibleLawyerId: null` es `400`. Sin tocar nada,
+  cierra sin validar, como siempre (CA-19.2).
+- **Filtro "Sin asignar"** en "Todos los responsables" del listado: manda
+  `unassigned=true` (`utils/responsibleFilter.ts`). Como sale del mismo
+  select, nunca viaja junto con `responsibleLawyerId`, que daría `400`.
+- **Línea de vida (D-147):** cada cambio de responsable es una entrada
+  `RESPONSIBLE_LAWYER_CHANGE`: "Cambio de abogado responsable", "Quedó sin
+  abogado responsable" o "Se le asignó abogado responsable", con "De … a …",
+  la etiqueta "Por la baja de un abogado" si vino de ahí, y quién lo hizo.
+  No mueve el estado. En una causa sin actos sigue "Registrar el primer
+  acto", con los cambios debajo.
+
+**Fuera de alcance:** los tableros no cuentan las huérfanas (C-49, abierto):
+el mock las deja afuera, como el backend.
+
+Tests: `components/cases/CaseDetailPage.orphan.test.tsx`,
+`components/cases/CaseDetailPage.responsibleChange.test.tsx`, el filtro en
+`components/cases/CasesPage.test.tsx` y la huérfana en
+`components/proceedings/RegisterProceduralActPage.test.tsx`. El mock no trae
+huérfanas entre sus semillas: cada test la arma con `orphanCase`
+(`tests/setup/orphan.ts`).
+
+## 2026-11-16 — Expediente y carpeta en segundo plano
+
+**Pedido:** devolución de los profesores: mejorar la espera de lo que tarda.
+Acordado en el equipo (Facundo Fiorani): generar el expediente (HU25) y
+crear o reintentar la carpeta en Drive (HU39) pasan a ser **tareas en
+segundo plano**. Sin cambios de contrato ni de backend: usa los mismos
+endpoints. "Registrar causa" queda como estaba, porque sus errores (SAC
+repetido, datos inválidos) se corrigen en el formulario.
+
+**Antes:** mientras se generaba el expediente, salir de la pantalla pedía
+confirmación ("Quedarme" / "Salir igual", entrada del 03/11/2026). Quien
+salía, o creaba la carpeta y se iba, no se enteraba de cómo terminaba.
+
+**Ahora:**
+
+- **Se puede salir.** Al generar o crear la carpeta aparece una tarjeta abajo
+  a la derecha ("Generando expediente", "Creando carpeta en Drive") que sigue
+  en cualquier pantalla. Al terminar, "Carpeta creada" con "Abrir en Drive" y
+  "Ver causa"; si falla, el mensaje del servidor. Queda hasta que se cierra;
+  mientras corre no se cierra.
+- **"Expediente listo" lleva al diálogo de siempre.** Su botón "Ver
+  expediente" abre "Generar expediente" con el diálogo "Expediente generado"
+  ya abierto (`ReadyCaseFile` en el `state` de la navegación), como si la
+  persona se hubiera quedado esperando: ahí se descarga o se imprime. Pedido
+  de Facundo Fiorani al probarlo: con sólo "Descargar" en la tarjeta no se
+  podía imprimir. La tarjeta se cierra al tocarlo, y el `state` se borra al
+  leerlo para que "Atrás" no vuelva a abrir el diálogo. Llegando así, la
+  pantalla anterior no es la causa (es el tablero, Clientes…): "Volver a la
+  causa" va a `/causas/{caseId}` reemplazando esta pantalla, en lugar de
+  volver atrás como en el camino normal. Después de un F5 el
+  renglón de datos no dice las partes ("Versión 2 · 561 KB"): la lista de
+  documentos no las informa.
+- **Si la persona sigue en la pantalla**, el resultado lo muestra la pantalla
+  como antes (el diálogo "Expediente generado", la tarjeta "Carpeta en
+  Drive") y la tarjeta de la tarea se saca. Se queda si no llegó respuesta o
+  si la carpeta sigue `CREATING`: ahí sigue preguntando.
+- **Sobrevive al F5.** Las tareas se guardan en `sessionStorage`, con el id
+  del usuario, como los borradores. Al volver a cargar, la tarjeta pregunta
+  al servidor sin repetir el pedido: el expediente, buscando en
+  `GET /cases/{caseId}/documents` una versión mayor que la que había al
+  pedirlo (no se compara por hora: los relojes pueden no coincidir); la
+  carpeta, con `folder.status` de `GET /cases/{caseId}`. Pregunta cada 4 s
+  el primer medio minuto y después cada 15 s, porque leer los documentos lee
+  Drive (`backgroundTaskTiming.ts`). A los 3 minutos sin saberlo, "El
+  expediente está demorando" / "La carpeta está demorando", con qué hacer.
+- **Que no parezca trabada** (Facundo lo vio con el mock, donde el expediente
+  de antes del F5 no aparece nunca): mientras corre, la tarjeta muestra
+  cuánto lleva ("Hace 1 min"); después del F5 se puede cerrar con la ×
+  (mientras espera la respuesta de su pedido, no); y "Generar expediente"
+  avisa si hay uno de esa causa en preparación, para no generar dos
+  (`PENDING_CASE_FILE_MESSAGE`).
+- **Textos para abogados**, revisados con Facundo: dicen qué está pasando y
+  qué hacer, no cómo funciona por dentro ("Puede tardar unos minutos: te
+  avisamos acá cuando esté listo", "Ya está en la documentación de la
+  causa"). Lo mismo el aviso al cerrar sesión.
+- **Sin respuesta no se da por fallido**: el servidor pudo haberlo hecho. El
+  aviso fijo de "Resultado" (`UNCONFIRMED_CASE_FILE_MESSAGE`) sigue igual.
+- **Cerrar sesión** con una tarea en curso lo avisa en la confirmación. Salir
+  a pedido borra las tareas guardadas; una sesión vencida las conserva.
+- **Cerrar o recargar la pestaña** con una tarea en curso muestra el aviso
+  del navegador (`beforeunload`), ahora para las dos tareas.
+- **No se avisa dos veces.** `useCreateCaseFile` y `useCreateCaseFolder`
+  llevan `meta.backgroundTask`, y `leftBehindErrors` no les suma su aviso
+  genérico: ya lo dice la tarjeta.
+
+**Dónde vive.** Lo general, en `src/app/`: `providers/BackgroundTasksProvider`
+(con `BackgroundTasksContext`, `backgroundTaskStorage` y
+`backgroundTaskTiming`), `layouts/BackgroundTaskTray` (las tarjetas, dentro de
+`AppLayout`) y `tasks.ts`, que carga los manejadores con `import()`. Lo de la
+causa, en `api/caseTasks.ts` (`CASE_FILE_TASK`, `CASE_FOLDER_TASK`, publicados
+en el `index.ts`): cómo leer la respuesta, cómo preguntar y qué dice cada
+tarjeta. `shared/hooks/useStillShowing` dice si la pantalla sigue en esa
+causa cuando llega la respuesta. `CaseFileReadyModal` recibe un
+`ReadyCaseFile` (`readyCaseFileFromResponse`, `readyCaseFileMeta`,
+`readyCaseFileFromState` en `utils/caseFile.ts`) en lugar de la respuesta
+entera, porque desde la tarjeta no siempre está.
+
+**Límite conocido:** si la persona cierra la pestaña o la sesión y el
+expediente falla, no se entera: el contrato no guarda el estado de un pedido
+en curso. Hace falta el backend (un trabajo con `202 Accepted`), que quedó
+afuera por costo.
+
+Tests: `components/app/BackgroundTasks.test.tsx` (la tarjeta, "Ver
+expediente" hasta el diálogo, el F5, el abandono por tiempo, otro usuario, el
+cierre de sesión); `components/cases/GenerateCaseFilePage.test.tsx` ("se
+puede salir mientras genera…" y "si sigue en la pantalla…", que reemplazan a
+"si se intenta salir…" y "Salir igual…", y "llegando desde la tarjeta…");
+`unit/cases/caseFile.test.ts` ("sin las partes…" y el `state`); `components/cases/CaseDetailPage.folder.test.tsx`
+("si se sale mientras se crea…" y la carpeta pendiente);
+`components/shared/leftBehindErrors.test.tsx` ("una tarea en segundo plano no
+se avisa dos veces"). El F5 real de punta a punta no se prueba con el mock:
+su servidor vive en la página y se reinicia al recargar.
+
+---
+
+## 2026-11-14 — "Anular" un acto procesal (HU29, V6)
+
+**Contrato:** `DELETE /cases/{caseId}/procedural-acts/{actId}` (V6 §3.8,
+D-124). Cada acto procesal de la línea de vida suma **"Anular"**, junto a
+"Modificar", con la misma regla: sólo el responsable actual (deshabilitado
+para los demás, con la nota de la línea de vida, que pasa a decir "… modifica
+y anula los actos procesales.") y nunca en una causa "Prescripta". Los actos
+interruptivos no lo llevan.
+
+**Dónde vive.** Todo en `cases` (acordado el 14/11/2026), como los actos
+interruptivos: se anula desde el detalle, y `cases` no puede importar de
+`proceedings`. `api/proceduralActs.api.ts` (`annulProceduralAct`),
+`api/useAnnulProceduralAct.ts`, `components/AnnulProceduralActModal.tsx`,
+`schemas/proceduralActAnnulment.schema.ts`,
+`types/proceduralActAnnulment.ts` y `utils/toAnnulProceduralActBody.ts`.
+
+**Textos que no son los del prototipo.** El prototipo dice que el acto "queda
+asentado como anulado en el ciclo de vida", y D-124 lo descarta: el acto
+desaparece. Se adaptaron (acordado el 14/11/2026):
+
+| Dónde | Prototipo | Ahora |
+|---|---|---|
+| Nota del diálogo | "La baja es lógica: el acto queda asentado como anulado en el ciclo de vida, con el motivo y quién lo anuló. Si abría un plazo, el plazo se cierra." | "Se quita del ciclo de vida y la causa vuelve a su estado anterior." |
+| Ayuda del motivo | "Queda asentado en el ciclo de vida." | "Queda asentado en el historial de la causa." |
+| Aviso | "Acto anulado. Queda asentado en el ciclo de vida." | "Acto anulado. El estado de la causa se recalculó." (`info`) |
+
+El título ("Anular acto procesal"), el subtítulo (estado · fecha), el campo
+("Motivo de la anulación (opcional)", hasta 500) y el botón ("Anular acto")
+son los del prototipo.
+
+**Cómo se comporta.**
+
+- El diálogo queda en "Guardando…" hasta que llegan la causa y la línea de
+  vida nuevas (`refreshCaseAfterAct`, como el registro y la modificación): al
+  cerrarse, el acto ya no está y el encabezado muestra el estado recalculado
+  (CA-29.1, CA-29.3 a 29.5). No se navega: ya se está en el detalle.
+- Un `400` del motivo va al campo. Un `403`, un `422` o un `404` se avisan con
+  el texto del backend y cierran el diálogo; con el `404` (otro ya lo anuló)
+  se vuelve a pedir la causa.
+- Lo que `proceedings` cachea del acto (`proceduralActKeys.detail`) no se
+  toca: `cases` no puede nombrar esa clave, y el acto anulado ya no se ofrece
+  para abrirlo.
+
+Tests: `components/cases/CaseDetailPage.annulAct.test.tsx`,
+`unit/cases/proceduralActAnnulment.test.ts`, el caso nuevo de
+`unit/contract/permissions.test.ts` y la nota de
+`components/proceedings/RegisterProceduralActPage.edit.test.tsx`.
+
+---
+
 ## 2026-11-08 — Prescripción declarada por calificación (D-113)
 
 **Pedido:** del equipo. Cuando un delito prescribía, la única acción era
@@ -161,7 +383,9 @@ versión en la carpeta.
   detalle (quietos con movimiento reducido). Es una barra sin avance a
   propósito: el contrato no tiene cómo consultar en qué paso va el servidor,
   y por eso tampoco hay mensajes de etapa.
-- **Si se intenta salir mientras se genera**, un aviso: "El expediente se
+- ~~**Si se intenta salir mientras se genera**~~ **Reemplazado el
+  16/11/2026** por las tareas en segundo plano (entrada de esa fecha): ya no
+  se frena la salida. Lo que decía: **si se intenta salir mientras se genera**, un aviso: "El expediente se
   está generando", con "Quedarme" y "Salir igual". El servidor lo termina
   igual, pero quien sale no ve el resultado y al volver lo generaría de
   nuevo. Cubre el rail, las migas, la flecha y el atrás del navegador

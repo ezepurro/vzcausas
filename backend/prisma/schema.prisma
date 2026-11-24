@@ -36,16 +36,24 @@ model User {
   roles         UserRole[]
 
   // Relaciones inversas hacia `cases` (no agregan columnas a `users`).
-  createdCases               Case[]            @relation("CaseCreatedBy")
-  registeredProceduralActs   ProceduralAct[]   @relation("ProceduralActRegisteredBy")
-  interruptiveActs           InterruptiveAct[] @relation("InterruptiveActRegisteredBy")
+  createdCases               Case[]                  @relation("CaseCreatedBy")
+  registeredProceduralActs   ProceduralAct[]         @relation("ProceduralActRegisteredBy")
+  interruptiveActs           InterruptiveAct[]       @relation("InterruptiveActRegisteredBy")
   // Causas que el usuario marcó como prescriptas (HU33).
-  casesMarkedAsPrescribed    Case[]            @relation("CasePrescriptionRegisteredBy")
-  offensesMarkedAsPrescribed Offense[]         @relation("OffensePrescriptionRegisteredBy")
+  casesMarkedAsPrescribed    Case[]                  @relation("CasePrescriptionRegisteredBy")
+  offensesMarkedAsPrescribed Offense[]               @relation("OffensePrescriptionRegisteredBy")
   // Causas que el usuario dio de baja (HU21).
-  deactivatedCases           Case[]            @relation("CaseDeactivatedBy")
+  deactivatedCases           Case[]                  @relation("CaseDeactivatedBy")
   // Actos procesales que el usuario modificó por última vez (HU28, D-98).
-  lastModifiedProceduralActs ProceduralAct[]   @relation("ProceduralActLastModifiedBy")
+  lastModifiedProceduralActs ProceduralAct[]         @relation("ProceduralActLastModifiedBy")
+  // Actos procesales que el usuario anuló (HU29, D-124).
+  deactivatedProceduralActs  ProceduralAct[]         @relation("ProceduralActDeactivatedBy")
+  // Cambios de responsable de una causa que el usuario hizo (HU27, D-147).
+  responsibleChangesMade     CaseResponsibleChange[] @relation("ResponsibleChangeChangedBy")
+
+  // Relaciones inversas hacia `people`.
+  // Clientes que el usuario dio de baja (HU11, D-122).
+  deactivatedClients Client[] @relation("ClientDeactivatedBy")
 
   // Relaciones inversas hacia `documents`.
   documentTemplateVersions DocumentTemplate[]
@@ -205,10 +213,13 @@ model Lawyer {
   users User[]
 
   // Relaciones inversas hacia `cases` (no agregan columnas a `lawyers`).
-  responsibleCases           Case[]            @relation("CaseResponsibleLawyer")
-  receivedNotifications SentNotification[]
-  registeredProceduralActs   ProceduralAct[]   @relation("ProceduralActRegisteredByLawyer")
-  registeredInterruptiveActs InterruptiveAct[] @relation("InterruptiveActRegisteredByLawyer")
+  responsibleCases           Case[]                  @relation("CaseResponsibleLawyer")
+  receivedNotifications      SentNotification[]
+  registeredProceduralActs   ProceduralAct[]         @relation("ProceduralActRegisteredByLawyer")
+  registeredInterruptiveActs InterruptiveAct[]       @relation("InterruptiveActRegisteredByLawyer")
+  // Cambios de responsable donde el abogado era el anterior o el nuevo (HU27, D-147).
+  responsibleChangesFrom     CaseResponsibleChange[] @relation("ResponsibleChangePrevious")
+  responsibleChangesTo       CaseResponsibleChange[] @relation("ResponsibleChangeNew")
 
   // Relación inversa hacia `documents`: carpetas del abogado en la nube.
   cloudFolders CloudFolder[]
@@ -218,24 +229,35 @@ model Lawyer {
 }
 
 model Client {
-  id          Int      @id @default(autoincrement())
-  lastName    String   @map("last_name") @db.VarChar(100)
-  firstName   String   @map("first_name") @db.VarChar(100)
+  id                  Int          @id @default(autoincrement())
+  lastName            String       @map("last_name") @db.VarChar(100)
+  firstName           String       @map("first_name") @db.VarChar(100)
   // Tipo y número de documento (D-108). El formato de cada tipo lo valida
   // un CHECK manual. Único por (tipo, número) entre los clientes VIGENTES:
   // índice único parcial `clients_document_active_key`, creado a mano.
-  documentType   DocumentType @default(DNI) @map("document_type")
-  documentNumber String        @map("document_number") @db.VarChar(20)
+  documentType        DocumentType @default(DNI) @map("document_type")
+  documentNumber      String       @map("document_number") @db.VarChar(20)
   // Obligatorios (D-109), también en la base.
-  address     String   @db.VarChar(255)
-  phone       String   @db.VarChar(50)
-  email       String?  @db.VarChar(255)
+  address             String       @db.VarChar(255)
+  phone               String       @db.VarChar(50)
+  email               String?      @db.VarChar(255)
   // Fecha civil. La asigna la aplicación con `ClockPort.today()`
   // (Córdoba), nunca `CURRENT_DATE`, que corre en la zona de la base.
-  clientSince DateTime @map("client_since") @db.Date
-  active      Boolean  @default(true)
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  clientSince         DateTime     @map("client_since") @db.Date
+  active              Boolean      @default(true)
+  // Baja lógica (HU11, RN12, D-122). Las tres valen NULL mientras el
+  // cliente está vigente; con la baja se cargan cuándo y quién, y el
+  // motivo si se informó (CHECK manual `ck_clients_deactivation_coherent`).
+  // El motivo va acá y no en `audit_log` porque es texto libre que puede
+  // tener datos sensibles (AUDITORIA_Y_TRAZABILIDAD.md §4). Mismo criterio
+  // que `cases`.
+  deactivatedAt       DateTime?    @map("deactivated_at") @db.Timestamptz(6)
+  deactivatedByUserId Int?         @map("deactivated_by_user_id")
+  deactivationReason  String?      @map("deactivation_reason") @db.VarChar(500)
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  deactivatedBy User? @relation("ClientDeactivatedBy", fields: [deactivatedByUserId], references: [id], onDelete: Restrict)
 
   cases Case[]
 
@@ -348,9 +370,11 @@ model LegalQualification {
   // parcial `legal_qualifications_name_active_key` sobre `lower(name)`,
   // creado a mano.
   name               String   @db.VarChar(255)
-  // CHECK manual: >= 1. Cada hecho (`Offense`) guarda su fecha de
-  // prescripción, calculada con los meses vigentes al registrar la causa
-  // o el acto interruptivo: cambiar los meses después no la recalcula.
+  // CHECK manual: >= 1. La causa referencia la calificación, no copia el
+  // plazo: cada lectura calcula la prescripción de sus hechos con los
+  // meses vigentes. Cambiar los meses recalcula la de las causas que la
+  // registran desde la siguiente consulta (V6 §3.5, D-08). La fecha que
+  // guarda `Offense.prescriptionDate` no participa: ver ese campo.
   prescriptionMonths Int      @map("prescription_months")
   active             Boolean  @default(true)
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -393,7 +417,12 @@ model Case {
   counterparty        String?        @db.VarChar(255)
   subjectMatter       String?        @map("subject_matter") @db.VarChar(800)
   clientId            Int            @map("client_id")
-  responsibleLawyerId Int            @map("responsible_lawyer_id")
+  // NULL solo en una causa huérfana (D-143): quedó sin responsable al darse de
+  // baja su abogado. Se exige al registrarla (RN3, lo valida la API); el CHECK
+  // `ck_cases_orphaned_coherent` lo liga con `orphaned_at`.
+  responsibleLawyerId Int?           @map("responsible_lawyer_id")
+  // Desde cuándo no tiene responsable (D-143). NULL si lo tiene.
+  orphanedAt          DateTime?      @map("orphaned_at") @db.Timestamptz(6)
   // Fecha de inicio de la causa en sede judicial. NULL mientras no tiene SAC
   // (D-33): obligatoria con SAC y sin SAC no se informa, así que no hay un
   // valor que inventar para esa causa.
@@ -474,7 +503,7 @@ model Case {
   // no debería ocurrir nunca.
   jurisdiction             Jurisdiction     @relation(fields: [jurisdictionId], references: [jurisdictionId], onDelete: Restrict)
   client                   Client           @relation(fields: [clientId], references: [id], onDelete: Restrict)
-  responsibleLawyer        Lawyer           @relation("CaseResponsibleLawyer", fields: [responsibleLawyerId], references: [id], onDelete: Restrict)
+  responsibleLawyer        Lawyer?          @relation("CaseResponsibleLawyer", fields: [responsibleLawyerId], references: [id], onDelete: Restrict)
   createdBy                User             @relation("CaseCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
   currentState             ProceduralState? @relation("CaseCurrentState", fields: [currentStateId], references: [stateId], onDelete: Restrict)
   currentProceduralAct     ProceduralAct?   @relation("CaseCurrentAct", fields: [currentProceduralActId], references: [id], onDelete: Restrict)
@@ -482,12 +511,14 @@ model Case {
   prescriptionRegisteredBy User?            @relation("CasePrescriptionRegisteredBy", fields: [prescriptionRegisteredByUserId], references: [id], onDelete: Restrict)
   deactivatedBy            User?            @relation("CaseDeactivatedBy", fields: [deactivatedByUserId], references: [id], onDelete: Restrict)
 
-  proceduralActs    ProceduralAct[]        @relation("CaseProceduralActs")
-  offenses          Offense[]
-  interruptiveActs  InterruptiveAct[]
-  templateCopies    DocumentTemplateCopy[]
-  sentNotifications SentNotification[]
-  caseFiles         CaseFile[]
+  proceduralActs     ProceduralAct[]         @relation("CaseProceduralActs")
+  offenses           Offense[]
+  interruptiveActs   InterruptiveAct[]
+  templateCopies     DocumentTemplateCopy[]
+  sentNotifications  SentNotification[]
+  caseFiles          CaseFile[]
+  // Cambios de abogado responsable, de la línea de vida (HU27, D-147).
+  responsibleChanges CaseResponsibleChange[]
 
   @@index([jurisdictionId])
   @@index([clientId])
@@ -505,11 +536,14 @@ model Offense {
   caseId               Int      @map("case_id")
   legalQualificationId Int      @map("legal_qualification_id")
   offenseDate          DateTime @map("offense_date") @db.Date
-  // Fecha en que prescribe este hecho: inicio del cómputo + los
-  // prescription_months de la calificación. Al registrar la causa, el
-  // inicio es offense_date. Al registrar un acto interruptivo que pasa a
-  // ser el más reciente de la causa, se actualiza con su fecha como
-  // inicio (RN8, D-49); uno con fecha anterior al vigente no la cambia.
+  // Fecha en que prescribe este hecho según los datos del momento en que
+  // se guardó la causa (alta o modificación): offense_date + los
+  // prescription_months vigentes entonces. No se actualiza después: ni un
+  // acto interruptivo ni un cambio de los meses de la calificación la
+  // tocan, así que puede quedar desactualizada. Por eso ninguna lectura la
+  // usa: detalle, listado, línea de tiempo, tableros y proceso diario
+  // calculan la prescripción en cada consulta con los meses vigentes y los
+  // actos interruptivos de la causa (V6 §4 "Prescripción", D-08, D-113).
   prescriptionDate     DateTime @map("prescription_date") @db.Date
 
   // Declaración de que este hecho prescribió (HU33, D-113): la carga una
@@ -570,8 +604,9 @@ model ProceduralAct {
 
   registeredByUserId   Int      @map("registered_by_user_id")
   // Copia del responsable al momento del registro: si la causa cambia de
-  // responsable, el historial conserva quién lo era.
-  registeredByLawyerId Int      @map("registered_by_lawyer_id")
+  // responsable, el historial conserva quién lo era. NULL si la causa era
+  // huérfana (D-143) y lo registró un administrador (D-144).
+  registeredByLawyerId Int?     @map("registered_by_lawyer_id")
   registeredAt         DateTime @default(now()) @map("registered_at") @db.Timestamptz(6)
 
   // Última modificación (HU28, D-98). NULL las dos si el acto nunca se
@@ -580,12 +615,24 @@ model ProceduralAct {
   lastModifiedByUserId Int?      @map("last_modified_by_user_id")
   lastModifiedAt       DateTime? @map("last_modified_at") @db.Timestamptz(6)
 
+  // Anulación = baja lógica (HU29, RN12, D-124). Para el cliente el acto
+  // anulado no existe: las lecturas filtran `active`. Las tres columnas
+  // valen NULL mientras el acto está vigente; con la anulación se cargan
+  // cuándo y quién, y el motivo si se informó (CHECK manual
+  // `ck_procedural_acts_deactivation_coherent`). El motivo va acá y no en
+  // `audit_log` por la misma razón que en `cases`.
+  active              Boolean   @default(true)
+  deactivatedAt       DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  deactivatedByUserId Int?      @map("deactivated_by_user_id")
+  deactivationReason  String?   @map("deactivation_reason") @db.VarChar(500)
+
   case               Case             @relation("CaseProceduralActs", fields: [caseId], references: [id], onDelete: Restrict)
   currentOfCase      Case?            @relation("CaseCurrentAct")
   proceduralState    ProceduralState? @relation(fields: [proceduralStateId], references: [stateId], onDelete: Restrict)
   registeredBy       User             @relation("ProceduralActRegisteredBy", fields: [registeredByUserId], references: [id], onDelete: Restrict)
-  registeredByLawyer Lawyer           @relation("ProceduralActRegisteredByLawyer", fields: [registeredByLawyerId], references: [id], onDelete: Restrict)
+  registeredByLawyer Lawyer?          @relation("ProceduralActRegisteredByLawyer", fields: [registeredByLawyerId], references: [id], onDelete: Restrict)
   lastModifiedBy     User?            @relation("ProceduralActLastModifiedBy", fields: [lastModifiedByUserId], references: [id], onDelete: Restrict)
+  deactivatedBy      User?            @relation("ProceduralActDeactivatedBy", fields: [deactivatedByUserId], references: [id], onDelete: Restrict)
 
   // Avisos de vencimiento que el proceso diario envió por este acto.
   sentNotifications SentNotification[]
@@ -610,13 +657,13 @@ model InterruptiveAct {
 
   registeredByUserId   Int      @map("registered_by_user_id")
   // Copia del responsable al momento del registro, como en los actos
-  // procesales.
-  registeredByLawyerId Int      @map("registered_by_lawyer_id")
+  // procesales. NULL si la causa era huérfana (D-143, D-144).
+  registeredByLawyerId Int?     @map("registered_by_lawyer_id")
   registeredAt         DateTime @default(now()) @map("registered_at") @db.Timestamptz(6)
 
-  case               Case   @relation(fields: [caseId], references: [id], onDelete: Restrict)
-  registeredBy       User   @relation("InterruptiveActRegisteredBy", fields: [registeredByUserId], references: [id], onDelete: Restrict)
-  registeredByLawyer Lawyer @relation("InterruptiveActRegisteredByLawyer", fields: [registeredByLawyerId], references: [id], onDelete: Restrict)
+  case               Case    @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  registeredBy       User    @relation("InterruptiveActRegisteredBy", fields: [registeredByUserId], references: [id], onDelete: Restrict)
+  registeredByLawyer Lawyer? @relation("InterruptiveActRegisteredByLawyer", fields: [registeredByLawyerId], references: [id], onDelete: Restrict)
 
   @@index([caseId, actDate(sort: Desc), id(sort: Desc)])
   @@map("interruptive_acts")
@@ -636,7 +683,9 @@ enum CloudFolderKind {
   ROOT_CASES // Causas
   LAWYER // Causas/{abogado}
   JURISDICTION // Modelos formales/{fuero} o Causas/{abogado}/{fuero}
-  CASE // Causas/{abogado}/{fuero}/{carátula}
+  CASE // Causas/{abogado}/{fuero}/{carátula}, o Causas/Sin asignar/{fuero}/{carátula} (D-143)
+  UNASSIGNED // Causas/Sin asignar: la carpeta de las causas huérfanas (D-143)
+  UNASSIGNED_JURISDICTION // Causas/Sin asignar/{fuero}
 
   @@map("cloud_folder_kind")
 }
@@ -688,9 +737,10 @@ model CloudFolder {
   url                 String          @db.VarChar(512)
   // NULL solo en MAIN.
   parentCloudFolderId String?         @map("parent_cloud_folder_id") @db.VarChar(128)
-  // En LAWYER, en la JURISDICTION de causas y en CASE.
+  // En LAWYER, en la JURISDICTION de causas y en CASE (NULL en la CASE de una
+  // causa huérfana, D-143).
   lawyerId            Int?            @map("lawyer_id")
-  // En JURISDICTION y en CASE.
+  // En JURISDICTION, UNASSIGNED_JURISDICTION y CASE.
   jurisdictionId      Int?            @map("jurisdiction_id")
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -727,6 +777,10 @@ model DocumentTemplate {
   lastVersionAt       DateTime @default(now()) @map("last_version_at") @db.Timestamptz(6)
   lastVersionByUserId Int      @map("last_version_by_user_id")
   active              Boolean  @default(true)
+  // Modelo dado de baja (HU37, D-131) cuyos archivos todavía no se movieron a
+  // la Papelera: true al dar de baja, false cuando Drive confirma el movimiento.
+  // Si Drive no responde, queda en true y el proceso diario los mueve después.
+  trashPending        Boolean  @default(false) @map("trash_pending")
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -736,8 +790,26 @@ model DocumentTemplate {
   jurisdictions DocumentTemplateJurisdiction[]
   files         DocumentTemplateFile[]
   copies        DocumentTemplateCopy[]
+  pendingTrash  TemplateFilePendingTrash[]
 
   @@map("document_templates")
+}
+
+// Archivo de un modelo formal que una modificación (HU36, D-125) dejó sin
+// referencia —el archivo reemplazado, la copia de un fuero que se quitó o el
+// archivo suelto de un modelo anterior a las subcarpetas— y que todavía hay que
+// mover a la Papelera. La fila nace en la misma transacción que la modificación
+// y se borra cuando Drive confirma el movimiento; si Drive no responde, queda y
+// el proceso diario la mueve después. No tiene FK al archivo: ya no es de nadie.
+model TemplateFilePendingTrash {
+  cloudFileId String   @id @map("cloud_file_id") @db.VarChar(128)
+  templateId  Int      @map("template_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  template DocumentTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+
+  @@index([templateId])
+  @@map("template_files_pending_trash")
 }
 
 // Archivo de un modelo formal en la subcarpeta de cada uno de sus fueros:
@@ -867,21 +939,21 @@ enum NotificationKind {
 // renovación del acto lesivo o un acto interruptivo cambian esa fecha, y
 // entonces se vuelve a avisar.
 model SentNotification {
-  id              Int              @id @default(autoincrement())
-  caseId          Int              @map("case_id")
-  kind            NotificationKind
+  id                Int              @id @default(autoincrement())
+  caseId            Int              @map("case_id")
+  kind              NotificationKind
   // Solo en los avisos de vencimiento.
-  deadlineKind    DeadlineKind?    @map("deadline_kind")
+  deadlineKind      DeadlineKind?    @map("deadline_kind")
   // Acto que abrió el plazo avisado, si es de un acto procesal.
-  proceduralActId Int?             @map("procedural_act_id")
+  proceduralActId   Int?             @map("procedural_act_id")
   // Vencimiento avisado, o fecha de prescripción avisada.
-  referenceDate   DateTime         @map("reference_date") @db.Date
-  recipientLawyerId Int? @map("recipient_lawyer_id")
-  sentAt          DateTime         @default(now()) @map("sent_at") @db.Timestamptz(6)
+  referenceDate     DateTime         @map("reference_date") @db.Date
+  recipientLawyerId Int?             @map("recipient_lawyer_id")
+  sentAt            DateTime         @default(now()) @map("sent_at") @db.Timestamptz(6)
 
-  case          Case           @relation(fields: [caseId], references: [id], onDelete: Restrict)
-  proceduralAct ProceduralAct? @relation(fields: [proceduralActId], references: [id], onDelete: Restrict)
-  recipientLawyer Lawyer? @relation(fields: [recipientLawyerId], references: [id], onDelete: Restrict)
+  case            Case           @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  proceduralAct   ProceduralAct? @relation(fields: [proceduralActId], references: [id], onDelete: Restrict)
+  recipientLawyer Lawyer?        @relation(fields: [recipientLawyerId], references: [id], onDelete: Restrict)
 
   // Un aviso una sola vez. El índice real es NULLS NOT DISTINCT (lo crea
   // a mano `sprint3_manual_constraints`); se declara acá con su nombre
@@ -899,6 +971,36 @@ model DailyJobRun {
   error      String?
 
   @@map("daily_job_runs")
+}
+
+// ─────────────────────────────────────────────────────────────
+// reporting — Foto del mes cerrado del reporte mensual (D-117, D-141)
+// ─────────────────────────────────────────────────────────────
+// Los datos de un mes que ya terminó, tomados al cerrarlo. Un mes cerrado
+// se lee siempre de acá y no cambia nunca; el mes en curso no se guarda,
+// se calcula en cada pedido. Conserva lo que valía ese mes (un abogado
+// dado de baja después sigue figurando con su nombre de entonces): por
+// eso es un JSON y no consultas a las tablas vivas. No se guarda el PDF:
+// se arma en cada descarga.
+//
+// Una fila por mes. La clave es el período, así que dos pedidos
+// simultáneos del mismo mes no pueden crear dos fotos distintas.
+model MonthlyReportSnapshot {
+  // 'AAAA-MM' (CHECK manual `ck_monthly_report_snapshots_period_format`).
+  period  String   @id @db.Char(7)
+  // Cuándo se tomó. Dato propio de la foto: ni la pantalla ni el PDF lo
+  // muestran (D-141).
+  takenAt DateTime @default(now()) @map("taken_at") @db.Timestamptz(6)
+  // Lo que se mide a la fecha de corte, con la forma de "Datos del
+  // reporte" (API_CONTRACT_V6.md §3.13): `summary`, `byJurisdiction`,
+  // `lawyers`, `prescription` y `deadlines`, incluido lo que solo usa el
+  // PDF. No se guarda lo que sale de otras filas o de la configuración y
+  // se arma al leer: `status`, `availableFrom`, `currentPeriod`, `monthly`
+  // (cada mes sale de su propia foto) y `admittedChange`/`archivedChange`
+  // (comparan con la foto del mes anterior). CHECK manual: objeto JSON.
+  data    Json     @db.JsonB
+
+  @@map("monthly_report_snapshots")
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -940,6 +1042,42 @@ model AuditLog {
   @@index([entityType, entityId, occurredAt])
   @@index([actorUserId, occurredAt])
   @@map("audit_log")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Cambios de responsable de una causa (HU27, D-147)
+// ─────────────────────────────────────────────────────────────
+
+enum ResponsibleChangeOrigin {
+  LAWYER_REMOVAL // lo hizo la baja de un abogado (D-143)
+  MANUAL // lo hizo un usuario con PATCH /cases/{caseId}
+
+  @@map("responsible_change_origin")
+}
+
+// Un cambio de abogado responsable de una causa: de quién a quién, quién lo
+// hizo y cuándo. Es lo que muestra la línea de vida (D-147). Se escribe en la
+// misma transacción que el cambio, y solo cuando el responsable cambia de
+// verdad. `previous_lawyer_id` NULL: la causa venía huérfana. `new_lawyer_id`
+// NULL: la causa quedó huérfana. Nunca los dos nulos ni iguales (CHECK manual
+// `ck_case_responsible_changes_differs`). No se borra ni se modifica (RN12).
+model CaseResponsibleChange {
+  id               Int                     @id @default(autoincrement())
+  caseId           Int                     @map("case_id")
+  previousLawyerId Int?                    @map("previous_lawyer_id")
+  newLawyerId      Int?                    @map("new_lawyer_id")
+  changedByUserId  Int                     @map("changed_by_user_id")
+  origin           ResponsibleChangeOrigin
+  // La pone la aplicación con el reloj del estudio, no la base: los tests la fijan.
+  changedAt        DateTime                @map("changed_at") @db.Timestamptz(6)
+
+  case           Case    @relation(fields: [caseId], references: [id], onDelete: Restrict)
+  previousLawyer Lawyer? @relation("ResponsibleChangePrevious", fields: [previousLawyerId], references: [id], onDelete: Restrict)
+  newLawyer      Lawyer? @relation("ResponsibleChangeNew", fields: [newLawyerId], references: [id], onDelete: Restrict)
+  changedBy      User    @relation("ResponsibleChangeChangedBy", fields: [changedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([caseId, changedAt])
+  @@map("case_responsible_changes")
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -987,7 +1125,7 @@ model AuditLog {
 //   cases                    ck_cases_folder_created_has_cloud_folder
 //   cases                    ck_cases_prescription_declaration_complete
 //   cases                    ck_cases_prescription_grounds_need_declaration
-//   cloud_folders            ck_cloud_folders_shape_by_kind
+//   cloud_folders            ck_cloud_folders_shape_by_kind (reescrita en la migración cloud_folders_unassigned_constraints, D-143)
 //   document_template_copies ck_document_template_copies_copied_has_file
 //   sent_notifications       ck_sent_notifications_deadline_kind_coherent
 //   sent_notifications       ck_sent_notifications_act_only_for_procedural_deadline
@@ -1003,6 +1141,17 @@ model AuditLog {
 //   case_files               ck_case_files_version_positive
 //   case_files               ck_case_files_page_count_positive
 //   audit_log                ck_audit_log_metadata_is_object
+//   -- Sprint 5 (migración sprint5_manual_constraints)
+//   clients                  ck_clients_deactivation_coherent           (D-122)
+//   clients                  ck_clients_deactivation_reason_not_blank
+//   procedural_acts          ck_procedural_acts_deactivation_coherent   (D-124)
+//   procedural_acts          ck_procedural_acts_deactivation_reason_not_blank
+//   monthly_report_snapshots ck_monthly_report_snapshots_period_format  (D-117, D-141)
+//   monthly_report_snapshots ck_monthly_report_snapshots_data_is_object
+//   -- Sprint 5, causa huérfana (migración orphaned_cases)
+//   cases                    ck_cases_orphaned_coherent                 (D-143)
+//   -- Línea de vida, cambios de responsable (migración case_responsible_changes)
+//   case_responsible_changes ck_case_responsible_changes_differs        (D-147)
 //
 // Triggers:
 //   -- Sprint 4 (migración sprint4_manual_constraints)

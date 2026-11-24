@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react'
-import { Button, LoadingState, Panel, Pill } from '@/shared/components/ui'
+import { useId, type ReactNode } from 'react'
+import { Button, LoadError, LoadingState, Panel, Pill } from '@/shared/components/ui'
 import { TimelineSkeleton } from '@/features/cases/components/CaseSkeletons'
 import { formatDate, formatDateTime } from '@/shared/lib/dates'
-import { formatPersonFullName } from '@/shared/lib/personName'
+import { formatPersonFullName, formatPersonName } from '@/shared/lib/personName'
 import type { ProceduralAct } from '@/features/cases/types/proceduralAct'
 import type {
     TimelineEntry,
@@ -10,25 +10,45 @@ import type {
     TimelinePrescriptionEntry,
     TimelineQualificationPrescriptionEntry,
     TimelineProceduralActEntry,
+    TimelineResponsibleLawyerChangeEntry,
 } from '@/features/cases/types/timeline'
+import { UNASSIGNED_LABEL } from '@/features/cases/utils/responsibleLawyer'
 import { actDeadlineBadge, actTermDays, actTermText, closedDeadlineText } from '@/features/cases/utils/timeline'
 
 export interface CaseTimelineProps {
     /** Las entradas tal como las manda el backend, de la más reciente a la más antigua. */
     entries: TimelineEntry[] | undefined
     loading: boolean
-    /** El mensaje del servidor si no cargó; se muestra dentro del panel. */
-    error: string | null
+    /** El error de la consulta si no cargó (`null` si cargó); se muestra dentro del panel. */
+    error: unknown
+    /** Vuelve a pedir la línea de vida. */
+    onRetry: () => void
+    /** Se está volviendo a pedir. */
+    retrying: boolean
     /** Sólo el abogado responsable registra el primer acto (D-30). */
     canRegisterAct: boolean
+    /** El id de la nota que explica por qué "Registrar el primer acto" está deshabilitado. */
+    registerNoteId?: string
     onRegisterAct: () => void
     /**
-     * Si los actos procesales ofrecen "Modificar" (HU28). En una causa
-     * prescripta no se ofrece: sus actos no se modifican (D-99).
+     * Si los actos procesales ofrecen "Modificar" (HU28) y "Anular" (HU29).
+     * En una causa prescripta no se ofrecen: sus actos no se modifican ni se
+     * anulan (D-99, D-124).
      */
     canModifyActs: boolean
-    /** "Modificar" en un acto: la pantalla decide si avisa o navega. */
+    /** "Modificar" en un acto. */
     onModifyAct: (act: ProceduralAct) => void
+    /** "Anular" en un acto (HU29). */
+    onAnnulAct: (act: ProceduralAct) => void
+    /**
+     * Por qué no se pueden modificar ni anular los actos, o `null` si se
+     * puede. Con texto, cada "Modificar" y cada "Anular" van deshabilitados y
+     * la nota se muestra arriba de la lista, unida a ellos: sólo el
+     * responsable los opera (D-30). Antes el botón estaba para todos y avisaba
+     * al tocarlo; ahora sigue el criterio de "Registrar acto procesal" (tanda
+     * 15 de `docs/auditoria-front`).
+     */
+    modifyBlockedNote?: string | null
 }
 
 /**
@@ -36,12 +56,19 @@ export interface CaseTimelineProps {
  * solo listado (`GET /cases/{caseId}/timeline`, V4 D-85). Cada movimiento es
  * un elemento de la lista; el orden lo fija el backend.
  *
- * Cada acto procesal lleva "Modificar" (HU28). "Anular", que también muestra
- * el prototipo, es HU29 y queda fuera del contrato: no se dibuja.
+ * Cada acto procesal lleva "Modificar" (HU28) y "Anular" (HU29). Un acto
+ * anulado no vuelve en la respuesta: desaparece de la lista (D-124), no queda
+ * "asentado como anulado" como dice el prototipo.
+ *
+ * Desde D-147 también trae los cambios de abogado responsable, que el
+ * prototipo no dibuja (`cases/CAMBIOS.md`).
  */
 export function CaseTimeline({
-    entries, loading, error, canRegisterAct, onRegisterAct, canModifyActs, onModifyAct,
+    entries, loading, error, onRetry, retrying, canRegisterAct, registerNoteId, onRegisterAct, canModifyActs, onModifyAct,
+    onAnnulAct, modifyBlockedNote = null,
 }: CaseTimelineProps) {
+    const modifyNoteId = useId()
+    const blocked = canModifyActs && modifyBlockedNote !== null
     let body: ReactNode
     if (loading) {
         body = (
@@ -49,37 +76,51 @@ export function CaseTimeline({
                 <TimelineSkeleton />
             </LoadingState>
         )
-    } else if (error !== null) {
+    } else if (error != null) {
+        body = <LoadError title="No se pudo cargar el ciclo de vida" error={error} onRetry={onRetry} retrying={retrying} />
+    } else if (!entries || !entries.some((entry) => entry.type !== 'RESPONSIBLE_LAWYER_CHANGE')) {
+        /* La causa está en "Iniciada": no es un error (CA-27.14). Puede tener
+           cambios de responsable (D-147), que van debajo: no son actos. */
         body = (
-            <div className="vz-empty">
-                <div className="vz-empty__title">No se pudo cargar el ciclo de vida</div>
-                <div className="vz-empty__text">{error}</div>
-            </div>
-        )
-    } else if (!entries || entries.length === 0) {
-        // La causa está en "Iniciada": no es un error (CA-27.14).
-        body = (
+            <>
             <div className="vz-timeline__empty">
                 <div className="vz-timeline__empty-title">Todavía no hay actos procesales</div>
                 <p className="vz-timeline__empty-text">
                     El ciclo de vida empieza con el primer acto procesal: ese acto fija el estado de la causa.
                 </p>
-                <Button size="md" disabled={!canRegisterAct} onClick={onRegisterAct}>
+                <Button
+                    size="md"
+                    disabled={!canRegisterAct}
+                    aria-describedby={canRegisterAct ? undefined : registerNoteId}
+                    onClick={onRegisterAct}
+                >
                     Registrar el primer acto
                 </Button>
             </div>
+            {entries && entries.length > 0 && (
+                <ol className="vz-timeline">
+                    {entries.map((entry) => (
+                        <TimelineItem key={entryKey(entry)} entry={entry} actActions={undefined} modifyNoteId={undefined} />
+                    ))}
+                </ol>
+            )}
+            </>
         )
     } else {
         body = (
-            <ol className="vz-timeline">
-                {entries.map((entry) => (
-                    <TimelineItem
-                        key={entryKey(entry)}
-                        entry={entry}
-                        onModifyAct={canModifyActs ? onModifyAct : undefined}
-                    />
-                ))}
-            </ol>
+            <>
+                {blocked && <p className="vz-note vz-timeline__note" id={modifyNoteId}>{modifyBlockedNote}</p>}
+                <ol className="vz-timeline">
+                    {entries.map((entry) => (
+                        <TimelineItem
+                            key={entryKey(entry)}
+                            entry={entry}
+                            actActions={canModifyActs ? { onModify: onModifyAct, onAnnul: onAnnulAct } : undefined}
+                            modifyNoteId={blocked ? modifyNoteId : undefined}
+                        />
+                    ))}
+                </ol>
+            </>
         )
     }
 
@@ -100,18 +141,29 @@ function entryKey(entry: TimelineEntry): string {
         case 'INTERRUPTIVE_ACT': return `interruptive-${entry.interruptiveAct.id}`
         case 'QUALIFICATION_PRESCRIPTION_DECLARATION': return `qualification-prescription-${entry.legalQualification.id}`
         case 'PRESCRIPTION_DECLARATION': return 'prescription'
+        case 'RESPONSIBLE_LAWYER_CHANGE': return `responsible-${entry.responsibleLawyerChange.id}`
     }
 }
 
-function TimelineItem({ entry, onModifyAct }: {
+/** "Modificar" y "Anular" de un acto procesal. */
+type ActActions = {
+    onModify: (act: ProceduralAct) => void
+    onAnnul: (act: ProceduralAct) => void
+}
+
+function TimelineItem({ entry, actActions, modifyNoteId }: {
     entry: TimelineEntry
-    onModifyAct: ((act: ProceduralAct) => void) | undefined
+    /** Sin acciones (causa prescripta), el acto no ofrece ninguna. */
+    actActions: ActActions | undefined
+    /** Con id, "Modificar" y "Anular" van deshabilitados y lo explica esa nota. */
+    modifyNoteId: string | undefined
 }) {
     switch (entry.type) {
-        case 'PROCEDURAL_ACT': return <ProceduralActItem entry={entry} onModify={onModifyAct} />
+        case 'PROCEDURAL_ACT': return <ProceduralActItem entry={entry} actions={actActions} blockedNoteId={modifyNoteId} />
         case 'INTERRUPTIVE_ACT': return <InterruptiveActItem entry={entry} />
         case 'QUALIFICATION_PRESCRIPTION_DECLARATION': return <QualificationPrescriptionItem entry={entry} />
         case 'PRESCRIPTION_DECLARATION': return <PrescriptionItem entry={entry} />
+        case 'RESPONSIBLE_LAWYER_CHANGE': return <ResponsibleLawyerChangeItem entry={entry} />
     }
 }
 
@@ -125,16 +177,20 @@ function TimelineItem({ entry, onModifyAct }: {
  * se marca como tal y el plazo es el que da esa fecha, no el de la tabla
  * (CA-27.6, V4 D-86).
  *
- * Si se modificó, el pie lo dice con quién y cuándo (CA-28.10).
+ * Si se modificó, el pie lo dice con quién y cuándo (CA-28.10). Al pie,
+ * "Modificar" (HU28) y "Anular" (HU29), como en el prototipo.
  */
-function ProceduralActItem({ entry, onModify }: {
+function ProceduralActItem({ entry, actions, blockedNoteId }: {
     entry: TimelineProceduralActEntry
-    onModify: ((act: ProceduralAct) => void) | undefined
+    actions: ActActions | undefined
+    blockedNoteId: string | undefined
 }) {
     const act = entry.proceduralAct
     const deadline = act.deadline
     const badge = deadline && entry.current ? actDeadlineBadge(deadline.dueDate) : null
-    const modifier = badge ? (badge.urgent ? 'overdue' : 'open') : null
+    /* Un acto que ya no es el vigente va en verde claro ("ya pasó"); el
+       vigente conserva su color (abierto, vencido o sin plazo). */
+    const modifier = badge ? (badge.urgent ? 'overdue' : 'open') : entry.current ? null : 'past'
 
     return (
         <Item title={act.resultingState.name} date={act.actDate} modifier={modifier}>
@@ -167,9 +223,26 @@ function ProceduralActItem({ entry, onModify }: {
                 modifiedBy={act.lastModifiedBy}
                 modifiedAt={act.lastModifiedAt}
             />
-            {onModify && (
+            {actions && (
                 <div className="vz-timeline__actions">
-                    <Button variant="ghost" size="sm" onClick={() => onModify(act)}>Modificar</Button>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={blockedNoteId !== undefined}
+                        aria-describedby={blockedNoteId}
+                        onClick={() => actions.onModify(act)}
+                    >
+                        Modificar
+                    </Button>
+                    <Button
+                        variant="ghost-danger"
+                        size="sm"
+                        disabled={blockedNoteId !== undefined}
+                        aria-describedby={blockedNoteId}
+                        onClick={() => actions.onAnnul(act)}
+                    >
+                        Anular
+                    </Button>
                 </div>
             )}
         </Item>
@@ -225,10 +298,41 @@ function PrescriptionItem({ entry }: { entry: TimelinePrescriptionEntry }) {
     )
 }
 
+const RESPONSIBLE_CHANGE_TITLES: Record<TimelineResponsibleLawyerChangeEntry['responsibleLawyerChange']['kind'], string> = {
+    REASSIGNED: 'Cambio de abogado responsable',
+    ORPHANED: 'Quedó sin abogado responsable',
+    ASSIGNED_FROM_ORPHAN: 'Se le asignó abogado responsable',
+}
+
+/**
+ * Un cambio de abogado responsable (D-147): de quién a quién, y si lo hizo
+ * la baja de un abogado. No mueve el estado procesal. Los abogados se
+ * muestran como son hoy, aunque estén dados de baja; sin abogado, "Sin
+ * asignar" (D-143).
+ */
+function ResponsibleLawyerChangeItem({ entry }: { entry: TimelineResponsibleLawyerChangeEntry }) {
+    const change = entry.responsibleLawyerChange
+    const name = (person: { lastName: string; firstName: string } | null) =>
+        person === null ? UNASSIGNED_LABEL : formatPersonName(person)
+    return (
+        <Item title={RESPONSIBLE_CHANGE_TITLES[change.kind]} date={entry.date} modifier="responsible">
+            <div className="vz-timeline__sub">
+                De {name(change.previousLawyer)} a {name(change.newLawyer)}. No modifica el estado procesal.
+            </div>
+            {change.origin === 'LAWYER_REMOVAL' && (
+                <div className="vz-timeline__tags">
+                    <Pill>Por la baja de un abogado</Pill>
+                </div>
+            )}
+            <RegisteredBy person={change.changedBy} at={change.changedAt} />
+        </Item>
+    )
+}
+
 function Item({ title, date, modifier, children }: {
     title: string
     date: string
-    modifier: 'open' | 'overdue' | 'interruptive' | 'prescribed' | null
+    modifier: 'open' | 'overdue' | 'interruptive' | 'prescribed' | 'past' | 'responsible' | null
     children: ReactNode
 }) {
     return (

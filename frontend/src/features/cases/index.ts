@@ -18,14 +18,25 @@ export { useCase } from './api/useCase'
 export { useCreateCase } from './api/useCreateCase'
 export { casesKeys } from './api/cases.keys'
 export { refreshCaseAfterAct } from './api/refreshCaseAfterAct'
+/* Las tareas en segundo plano de la causa: las carga `app/tasks.ts`. */
+export { CASE_FILE_TASK, CASE_FOLDER_TASK } from './api/caseTasks'
 export { CaseHeader } from './components/CaseHeader'
 export { CaseHeaderSkeleton } from './components/CaseSkeletons'
 export { CasePrescriptionBar } from './components/CasePrescriptionBar'
 export { PrescriptionBar } from './components/PrescriptionBar'
 export { nearestQualification } from './utils/prescription'
 export { openDeadline, DEADLINE_KIND_LABELS, type DeadlineKind, type OpenDeadline } from './utils/openDeadline'
-export { isResponsibleLawyer } from './utils/responsibleLawyer'
+export {
+    canActOnCase,
+    caseActors,
+    isOrphanCase,
+    isResponsibleLawyer,
+    responsibleLabel,
+    UNASSIGNED_LABEL,
+} from './utils/responsibleLawyer'
 export { NO_SAC_LABEL, sacLabel } from './utils/sac'
+export { casesListPath } from './utils/casesListPath'
+export { ClientActiveCases } from './components/ClientActiveCases'
 export {
     PROCEDURAL_ROLE_LABELS,
     type Case,

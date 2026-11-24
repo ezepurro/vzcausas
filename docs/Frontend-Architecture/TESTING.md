@@ -10,6 +10,10 @@ Si tenés una duda del tipo "¿este test dónde va?", saltá a
 [Dónde pongo este test](#9-dónde-pongo-este-test). Si la duda es "¿vale la pena
 este test?", andá a [Antes de escribir un test](#4-antes-de-escribir-un-test).
 
+> **09/11/2026: contrato V6 (Sprint 5).** Al 14/11/2026 están escritos los de
+> HU10, HU11, HU29, HU36, HU37, HU49 y HU50; los demás todavía no: ver
+> [§11, "Sprint 5"](#sprint-5-lo-que-tienen-que-fijar-los-tests).
+>
 > **Estado actual (03/11/2026):** **473 tests de Vitest** en 84 archivos (208
 > de `unit/` y 265 de `components/`) y **9 de Playwright** en 6 archivos. Pasan
 > 472 y falla 1, el de contrato, hasta que `docs/openapi` sume cinco endpoints
@@ -1115,6 +1119,223 @@ CA-19.4, 19.6 y 19.9 a 19.15; CA-21.3 a 21.10; CA-28.4 a 28.9 y 28.11; CA-38.2,
 38.3, 38.8 y 38.9; y de CA-38.7, el `403` y la conversión a PDF (lo que se ve
 de "Descargar" tiene test de pantalla).
 
+### Auditoría del front (11/2026): los tests que sumó
+
+La auditoría (`docs/auditoria-front/RESUMEN_GENERAL.md`) no cubre criterios
+de aceptación nuevos: fija bugs corregidos y comportamiento de accesibilidad,
+de caché y de carga. Cada archivo dice en su encabezado qué hallazgo (`H-xx`,
+`C-x`) o qué tanda lo pidió. Todos son archivos nuevos; además se sumaron
+casos a tests que ya existían (por ejemplo `LoginPage.test.tsx`, H-58, y
+`RequireAccess.test.tsx`).
+
+| Archivo (en `tests/`) | Qué fija |
+|---|---|
+| `components/app/ToastProvider.test.tsx` | Cuánto dura cada aviso, que no se vaya mientras se lo lee y que se anuncie una sola vez (H-04) |
+| `components/auth/crossTab.test.tsx` | La sesión entre pestañas: cerrar en una cierra en las otras; si entra otro usuario, se vacía la caché (H-01) |
+| `components/auth/staleSession.test.tsx` | Una sesión que ya terminó no toca la que está abierta (H-55) |
+| `components/cases/caseSwitchRace.test.tsx` | Pasar de una causa a otra con una operación en vuelo no escribe en la causa equivocada (`casesKeys.mutation`) |
+| `components/cases/disabledReason.test.tsx` | El motivo de un botón deshabilitado está a la vista y unido al botón: Abogados, el detalle de causa (una nota por zona) y "Descargar" (H-53) |
+| `components/cases/fieldErrors.a11y.test.tsx` | El error, la nota y lo obligatorio llegan al control en "Registrar causa", "Modificar causa" y "Registrar acto procesal" (H-35) |
+| `components/cases/loadErrors.test.tsx` | Causas con el listado caído: alerta y "Reintentar". "Registrar causa" con sus listas caídas: cada selector lo dice |
+| `components/cases/pageTitle.test.tsx` | El título de la pestaña en las pantallas de causas y actos (H-20) |
+| `components/dashboard/DeadlineCalendar.test.tsx` | La lista del día del calendario: el día entero y "+N más" la abren; foco, Escape y "Cerrar" (H-50) |
+| `components/legal-params/legalParamsMutations.cache.test.tsx` | Modificar un estado o una calificación marca vieja la caché de las causas (C-3) |
+| `components/shared/DataTable.stacked.test.tsx` | Cuándo una tabla pasa a fichas: ventana en 1180px o menos, o no entra en su lugar |
+| `components/shared/LoadError.test.tsx` | El bloque de error: alerta, "Reintentar", sin reintentar un 404 |
+| `components/shared/SearchSelect.test.tsx` | El selector con filtro: abrir, filtrar sin acentos ni mayúsculas, teclado, más de 100 opciones (H-03, H-29) |
+| `components/shared/Tabs.test.tsx` | Las pestañas con teclado: flechas, Inicio, Fin y un solo punto de tabulación (H-41) |
+| `components/shared/leftBehindErrors.test.tsx` | Lo que falla después de salir de la pantalla se avisa igual |
+| `components/shared/listFooter.test.tsx` | El pie de los seis listados no se dibuja mientras cargan ni si fallaron (H-57) |
+| `components/shared/usePageTitle.test.tsx` | El hook del título de la pestaña (H-20) |
+| `components/users/userMutations.cache.test.tsx` | Registrar o modificar un usuario refresca los listados de abogados (C-2) |
+| `unit/cases/invalidateCaseCounters.test.ts` | Qué listados quedan viejos cuando cambia una causa (C-1) |
+| `unit/shared/fieldA11y.test.ts` | `fieldIds` y `controlA11y` (H-35) |
+| `unit/shared/mockCalendar.test.ts` | La suma de meses de la prescripción en el mock corta en el último día del mes, como el backend (D-140) |
+
+`tests/setup/searchSelect.ts` suma `chooseOption`, para elegir en un
+`SearchSelect` desde un test.
+
+**Tres cosas que rompen un test nuevo si no se saben:** un ítem del rail es
+`link`, no `button`; un aviso de éxito o de información es `status`, no
+`alert`; y dentro de un modal `/cerrar/i` encuentra también la "×".
+
+### Sprint 5: lo que tienen que fijar los tests
+
+Como en los sprints anteriores, los tests se escriben antes que las pantallas
+([Los tests primero](#los-tests-primero)), a partir de `API_CONTRACT_V6.md` y
+de los criterios de aceptación de cada historia, que están en su issue de Jira
+desde el 09/11/2026 (CA-10.x a CA-50.x). Antes del test, el endpoint tiene que
+estar en el mock (`frontend/CLAUDE.md`, "Checklist de un módulo"). Del Sprint
+5, el mock ya tiene `PATCH` y `DELETE` de `/clients/{clientId}` y de
+`/document-templates/{templateId}`, y `DELETE
+/cases/{caseId}/procedural-acts/{actId}`; los demás todavía no, y la baja de abogado del mock sigue la regla de V5 (`frontend/CLAUDE.md`,
+"Cambios de V6 sobre lo que ya estaba hecho").
+
+**HU10 y HU11, clientes (14/11/2026).** Los tests se escribieron antes que el
+código y están en verde. 31 en total, y cubren los 20 criterios (CA-10.1 a
+10.11 y CA-11.1 a 11.9); lo que es sólo del servidor va en el encabezado con
+`@backend`.
+
+| HU | Tests |
+| --- | --- |
+| 10 Modificar cliente | `components/clients/ClientsPage.edit.test.tsx` (11), `unit/clients/buildClientPatch.test.ts` (7) |
+| 11 Dar de baja cliente | `components/clients/ClientsPage.delete.test.tsx` (6), `unit/clients/clientDeletion.schema.test.ts` (2), `unit/cases/activeCases.test.ts` (2) |
+| 10 y 11, la caché | `components/clients/clientMutations.cache.test.tsx` (3): modificar marca vieja toda la caché, también con sólo el teléfono, porque el detalle de la causa lo muestra (CA-10.2); dar de baja quita el detalle y vacía el selector de "Registrar causa" (CA-11.3) |
+| Permisos del servidor falso | `unit/contract/permissions.test.ts` suma `PATCH` y `DELETE /clients/{clientId}`, abiertos a los tres perfiles |
+
+**Los nombres que fijan los tests.** El código tiene que llamarse así:
+
+| Qué | Dónde |
+| --- | --- |
+| Acciones de la fila | "Modificar" y "Eliminar" en cada fila de `ClientsPage`, habilitados para los tres perfiles |
+| Modificar cliente | Diálogo "Modificar cliente" con el subtítulo "GÓMEZ, Ariel Fernando · DNI 34.812.905", los siete campos del alta y "Guardar cambios"; aviso "Datos del cliente actualizados." |
+| Eliminar cliente | Diálogo "Eliminar cliente" con el nombre como subtítulo, "Motivo (opcional)" (hasta 500) y "Eliminar"; aviso "Cliente eliminado. El historial se conserva." |
+| El parche | `buildClientPatch(cliente, valores)` y `hasChanges` en `@/features/clients/utils/buildClientPatch` |
+| El motivo | `validateDeleteClient({ reason })` en `@/features/clients/schemas/clientDeletion.schema` |
+| Los hooks | `useUpdateClient` y `useDeleteClient` en `@/features/clients/api/`, los dos con `mutate({ id, body })` |
+| Las causas activas | `activeCasesOf(causas, estados)` en `@/features/cases/utils/activeCases`; `ClientActiveCases` (prop `clientId`) publicado por `@/features/cases`. `ClientsPage` lo recibe en `renderActiveCases`, porque `clients` no puede importar de `cases` |
+
+**Lo que se decidió** donde el contrato y el prototipo no alcanzan
+(14/11/2026). Si cambia, se cambian el test y la pantalla juntos:
+
+- **Con causas activas** (CA-11.2) el diálogo de baja queda abierto con el
+  mensaje del `409` y la lista de esas causas, y "Eliminar" se deshabilita.
+  La lista se pide recién al llegar el `409`, como dice el contrato. El
+  prototipo deja eliminar y avisa "Tiene N causas activas." antes de
+  confirmar; ese aviso no se dibuja.
+- **Guardar sin cambios** cierra el diálogo sin llamar a la API, como en
+  "Modificar abogado".
+- **Un `404`** (otro lo dio de baja con el diálogo abierto) avisa con el
+  mensaje del backend, cierra el diálogo y la fila sale de la tabla.
+
+**HU36 y HU37, modelos formales (14/11/2026).** También escritos antes que el
+código y en verde. 25 en total, y cubren los 17 criterios (CA-36.1 a 36.10 y
+CA-37.1 a 37.7); CA-36.9, CA-37.4 y CA-37.6 son sólo del servidor.
+
+| HU | Tests |
+| --- | --- |
+| 36 Modificar modelo formal | `components/documents/DocumentTemplatesPage.edit.test.tsx` (11), `unit/documents/buildDocumentTemplatePatch.test.ts` (5), `unit/documents/documentTemplate.schema.test.ts` (2 de la edición) |
+| 37 Dar de baja modelo formal | `components/documents/DocumentTemplatesPage.delete.test.tsx` (5) |
+| 36 y 37, la caché | `components/documents/templateMutations.cache.test.tsx` (2): las dos invalidan todos los listados de modelos, también el contador de "Registrar causa" (CA-36.7, CA-37.3) |
+| Permisos del servidor falso | `unit/contract/permissions.test.ts` suma `PATCH` y `DELETE /document-templates/{templateId}`, de Administrador y Abogado |
+
+**Los nombres que fijan los tests:**
+
+| Qué | Dónde |
+| --- | --- |
+| Acciones de la tarjeta | "Descargar", "Modificar" y "Dar de baja" en cada `DocumentTemplateCard` |
+| Modificar modelo | Diálogo "Modificar modelo formal" con el nombre como subtítulo, el archivo actual a la vista y "Guardar cambios"; aviso "Modelo actualizado. Las causas ya creadas conservan la copia anterior." |
+| Dar de baja | Diálogo "Dar de baja el modelo" con el nombre, la nota "Deja de copiarse en las causas nuevas. Las copias ya distribuidas no se tocan." y "Dar de baja"; aviso "Modelo dado de baja." |
+| El cambio | `buildDocumentTemplatePatch(modelo, valores)` y `hasChanges` en `@/features/documents/utils/buildDocumentTemplatePatch` |
+| La validación | `validateDocumentTemplate(valores, 'edit')`: sin el segundo parámetro, es la del alta |
+| Los hooks | `useUpdateDocumentTemplate` con `mutate({ id, body: FormData })` y `useDeleteDocumentTemplate` con `mutate(id)` |
+
+**Lo que se decidió** (14/11/2026):
+
+- **El archivo en la edición es opcional**, y se muestra el actual hasta que
+  se elija otro. El texto del prototipo ("la anterior queda en el historial")
+  no se usa: en V6 no hay historial (`documents/CAMBIOS.md`).
+- **La baja cierra el diálogo al confirmar**, como en Usuarios: no hay ningún
+  `409` que mostrar adentro.
+- **E8 carga el `.pdf` con `fireEvent`**: `user.upload` respeta el `accept`
+  del campo y el archivo nunca llegaría al formulario.
+
+**HU29, anular acto procesal (14/11/2026).** Escritos antes que el código y
+en verde. 19 en total (13 de pantalla, 5 unitarios y 1 de permisos del
+mock), y cubren CA-29.1 a 29.10; CA-29.6, 29.11
+y 29.12 son sólo del servidor (`@backend`).
+
+| HU | Tests |
+| --- | --- |
+| 29 Anular acto procesal | `components/cases/CaseDetailPage.annulAct.test.tsx` (13), `unit/cases/proceduralActAnnulment.test.ts` (5) |
+| Permisos del servidor falso | `unit/contract/permissions.test.ts` suma "anular un acto procesal es sólo del responsable" (causa 4: `fvazquez` `204`; `mrios`, `supervision` y `gestion` `403`) |
+| La nota de la línea de vida | `components/proceedings/RegisterProceduralActPage.edit.test.tsx` pasa a esperar "… modifica y anula los actos procesales." |
+
+**Los nombres que fijan los tests:**
+
+| Qué | Dónde |
+| --- | --- |
+| La acción | "Anular" en cada acto procesal de la línea de vida, junto a "Modificar"; no en los actos interruptivos ni en una causa prescripta |
+| El diálogo | "Anular acto procesal", con "<estado> · dd/mm/aaaa" como subtítulo, la nota "La baja es lógica: el acto deja de mostrarse en el ciclo de vida y el estado de la causa se recalcula con el acto anterior.", "Motivo de la anulación (opcional)" (hasta 500) y "Anular acto"; aviso "Acto anulado. El estado de la causa se recalculó." |
+| La validación y el cuerpo | `validateAnnulProceduralAct({ reason })` en `@/features/cases/schemas/proceduralActAnnulment.schema`; `toAnnulProceduralActBody` en `@/features/cases/utils/toAnnulProceduralActBody` (sin motivo, `undefined`) |
+| El hook | `useAnnulProceduralAct(caseId)` en `@/features/cases/api/`, con `mutate({ actId, body })` |
+| El mock | El acto anulado queda con `active: false` y `annulment: { reason, byId, at }` en `db.proceduralActs` |
+
+**Lo que se decidió** (14/11/2026):
+
+- **Vive en `cases`**, como los actos interruptivos: se anula desde el
+  detalle, y `cases` no puede importar de `proceedings`.
+- **Los textos del prototipo que contradicen D-124 se adaptaron** (la nota, la
+  ayuda del motivo y el aviso): ver `cases/CAMBIOS.md`.
+- **El diálogo queda en "Guardando…"** hasta que llegan la causa y la línea de
+  vida nuevas; no se navega, porque ya se está en el detalle (CA-29.1).
+- **Un `403`, `422` o `404`** se avisa con el texto del backend y cierra el
+  diálogo; con el `404` se vuelve a pedir la causa. Un `400` del motivo va al
+  campo.
+
+**HU49 y HU50, calificaciones legales (14/11/2026).** También escritos antes
+que el código y en verde. 24 en total, y cubren CA-49.1 a 49.4, 49.6 y
+CA-50.1 a 50.4; CA-49.5 es sólo del servidor.
+
+| HU | Tests |
+| --- | --- |
+| 49 Modificar calificación legal | `components/legal-params/LegalQualificationsPage.edit.test.tsx` (12), `unit/legal-params/buildLegalQualificationPatch.test.ts` (6) |
+| 50 Dar de baja calificación legal | `components/legal-params/LegalQualificationsPage.delete.test.tsx` (5), y en `legalParamsMutations.cache.test.tsx` que la baja marca viejo el listado del selector de "Registrar causa" (CA-50.2) |
+| La consulta | `LegalQualificationsPage.test.tsx` pasa a esperar "Modificar" y "Eliminar" en cada fila |
+
+**Los nombres que fijan los tests:**
+
+| Qué | Dónde |
+| --- | --- |
+| Acciones de la fila | "Modificar" y "Eliminar" en cada fila de `LegalQualificationsPage`, habilitados para los tres perfiles |
+| Modificar | Diálogo "Modificar calificación legal" con el nombre como subtítulo, la nota "Se usa en N causas. Cambiar el plazo recalcula su prescripción." (sólo si la usan causas) y "Guardar cambios"; aviso "Calificación actualizada." |
+| Eliminar | Diálogo "Eliminar calificación legal" con el nombre como subtítulo, la nota "Se usa en N causas, que la conservan. Deja de ofrecerse al registrar causas nuevas." (o sólo la segunda oración) y "Eliminar"; aviso "Calificación eliminada." |
+
+**Lo que se decidió** (14/11/2026): los textos, alineados al prototipo; un
+`404` al modificar avisa, cierra y vuelve a pedir la tabla, como en HU10; la
+baja cierra el diálogo al confirmar, porque no hay `409` que mostrar.
+
+Las reglas de V6 que se rompen fácil, y que conviene que fije un test de
+pantalla en lo que queda del sprint:
+
+- **Dar de baja abogado (HU15).** El reparto manda una entrada por cada causa
+  activa, sin las terminales. Un `409 LAWYER_HAS_DEPENDENCIES` hace rearmar el
+  reparto. Si el abogado tiene usuario, el formulario avisa qué le pasa, y la
+  baja no se bloquea (D-123, D-133).
+- **Reporte mensual (HU43).** Solo lo ve `ADMINISTRATOR`; el selector de mes va
+  de `availableFrom` a `currentPeriod`; el mes en curso se distingue de uno
+  cerrado (`status`); un período sin reporte da `404 MONTHLY_REPORT_NOT_FOUND`;
+  y la descarga pide `GET /reports/monthly/file` (D-116, D-117). El cálculo de
+  los números es del backend: el front no los recalcula, así que no se testea
+  acá ([Lo que no se testea](#lo-que-no-se-testea-a-propósito)).
+
+### Revisión de V6 del 16 y 17/11/2026: causa huérfana y filtros (19/11/2026)
+
+Causa huérfana (D-143, D-145), cambio de responsable en la línea de vida
+(D-147) y los filtros del listado de causas en la URL (pedido del 19/11/2026).
+Las decisiones de pantalla están en `cases/CAMBIOS.md`, `lawyers/CAMBIOS.md`
+y `dashboard/CAMBIOS.md`.
+
+**El mock no trae causas huérfanas entre sus semillas.** Un test que necesita
+una la arma con `orphanCase(id)` de `tests/setup/orphan.ts`, antes de
+renderizar; el setup devuelve la base a su estado al terminar. Así los demás
+tests no cambian sus conteos.
+
+| Archivo (en `tests/`) | Qué fija |
+|---|---|
+| `components/cases/CaseDetailPage.orphan.test.tsx` | Una huérfana muestra "Sin asignar" y el aviso; el Administrador registra actos y la reasigna; la Secretaría la modifica pero no registra actos; un abogado no la opera; "Asignar responsable" arranca vacío de verdad y pide elegir uno |
+| `components/cases/CaseDetailPage.responsibleChange.test.tsx` | La entrada `RESPONSIBLE_LAWYER_CHANGE`: de quién a quién, "Por la baja de un abogado", quién lo hizo, "Sin asignar"; "Modificar causa" suma la entrada; una causa sin actos sigue ofreciendo el primero |
+| `components/cases/CasesPage.test.tsx` | El filtro "Sin asignar" manda `unassigned=true` sin `responsibleLawyerId`; los filtros sobreviven a ir al detalle y volver; la URL con filtros los aplica y un valor raro se ignora |
+| `unit/cases/casesListPath.test.ts` | La miga "Causas" vuelve al último listado de la pestaña, o al limpio |
+| `components/lawyers/LawyersPage.delete.test.tsx` | No hace falta asignarlas todas; la confirmación lista las que quedan sin asignar, también sin usuario vinculado, y viajan con `unassigned: true` |
+| `unit/lawyers/reassignment.test.ts` | Una causa sin asignar viaja con `unassigned: true` y no cuenta para ningún abogado |
+| `components/dashboard/ReportsPage.test.tsx` | El renglón "Sin asignar" de la carga por abogado, sin la línea del promedio; sin huérfanas no aparece |
+| `components/proceedings/RegisterProceduralActPage.test.tsx` | En una huérfana, el Administrador ve el formulario y ningún abogado registra actos |
+
+**Para correrlos en Windows,** la terminal tiene que estar en `C:\…`, con la
+letra de unidad en mayúscula. Con `c:\…` todos los tests fallan con "Vitest
+failed to find the runner" (`frontend/CLAUDE.md`, "Problemas conocidos").
+
 ---
 
 ## 12. Lint de los tests
@@ -1242,13 +1463,14 @@ Casi siempre es un `waitForTimeout` o un selector por clase CSS. Usá
   disparar cada error.
 - `docs/openapi/`: el contrato de la API que verifica el test de
   `tests/unit/contract/`.
-- `docs/Api-Contract/API_CONTRACT_V5.md`: lo que la API tiene que responder, y
-  lo que implementan hoy los mocks (con su revisión del 27/10/2026). Las
-  decisiones y los puntos abiertos, en `DECISIONES.md`. V2, V3 y V4 quedan
+- `docs/Api-Contract/API_CONTRACT_V6.md`: lo que la API tiene que responder,
+  última versión (09/11/2026), con el Sprint 5. Los puntos abiertos, en su §7;
+  las decisiones, en `DECISIONES.md`. Los mocks todavía implementan
+  `API_CONTRACT_V5.md` (con su revisión del 27/10/2026). V2, V3, V4 y V5 quedan
   como registro.
-- `frontend/CLAUDE.md`: el estado del Sprint 4, los problemas conocidos y cómo
-  quedaron aplicados V4 y V5 en el código ("Cambios de V4/V5 sobre lo que ya
-  estaba hecho").
+- `frontend/CLAUDE.md`: el estado del Sprint 4, lo que trae el Sprint 5, los
+  problemas conocidos y cómo quedaron aplicados V4, V5 y V6 en el código
+  ("Cambios de V4/V5/V6 sobre lo que ya estaba hecho").
 - Los criterios de aceptación de cada historia: su issue en Jira (proyecto VZ).
 - Las ideas de fondo: [Testing Trophy](https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications) ·
   [Write tests. Not too many. Mostly integration.](https://kentcdodds.com/blog/write-tests) ·

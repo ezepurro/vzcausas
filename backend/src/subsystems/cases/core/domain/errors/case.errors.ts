@@ -47,6 +47,19 @@ export class ExclusiveCaseStateFilterError extends ValidationError {
 }
 
 /**
+ * Emitted by `GET /cases` when `unassigned=true` arrives with `responsibleLawyerId`
+ * (D-143, §3.7): a case cannot be both orphaned and owned by a given lawyer.
+ * Same `INVALID_REQUEST` code as the state filters.
+ */
+export class ExclusiveCaseResponsibleFilterError extends ValidationError {
+  constructor() {
+    super('INVALID_REQUEST', 'Parámetros de query inválidos.', {
+      unassigned: 'No puede combinarse con responsibleLawyerId.',
+    });
+  }
+}
+
+/**
  * Emitted by `GET /cases/{caseId}/cover` when `disposition` is neither `inline` nor
  * `attachment` (HU24, CA-24.10). The contract answers with `INVALID_REQUEST` and the
  * parameter in `details`, not with the pipe's generic `VALIDATION_ERROR`.
@@ -119,10 +132,37 @@ export class CaseFolderNotAvailableError extends BusinessRuleError {
   }
 }
 
+/**
+ * Emitted by `Case.leaveWithoutResponsible` (HU15, D-143) when the case cannot become orphaned:
+ * it was given de baja or it already has no responsible. Reaching it is a programming error of
+ * the caller, which only offers cases in force with a lawyer; the contract has no code for it.
+ */
+export class CannotOrphanCaseError extends BusinessRuleError {
+  constructor(caseId: number) {
+    super(
+      'CASE_CANNOT_BE_ORPHANED',
+      `La causa ${caseId} no puede quedar sin asignar: está dada de baja o ya no tiene responsable.`,
+    );
+  }
+}
+
+/**
+ * Emitted by `Case.reassignTo` (HU15, D-143) when the case was given de baja. Same nature as
+ * {@link CannotOrphanCaseError}: the caller only offers cases in force, and the contract has
+ * no code for it.
+ */
+export class CannotReassignCaseError extends BusinessRuleError {
+  constructor(caseId: number) {
+    super('CASE_CANNOT_BE_REASSIGNED', `La causa ${caseId} no puede reasignarse: está dada de baja.`);
+  }
+}
+
 /** Emitted when the user is not the lawyer in charge of the case (D-30, 403). */
 export class NotResponsibleLawyerError extends ForbiddenActionError {
   /** The wording of V5 `:6114` for modifying an act (HU28). */
   static readonly FOR_MODIFYING_ACTS = 'Solo el abogado responsable de la causa puede modificar sus actos procesales.';
+  /** The wording of V6 `:7100` for giving an act de baja (HU29); the contract says "anular". */
+  static readonly FOR_DEACTIVATING_ACTS = 'Solo el abogado responsable de la causa puede anular sus actos procesales.';
   /** The wording of V5 §4 "Operación de la causa" (D-110) for each operation a non-responsible lawyer cannot do. */
   static readonly FOR_MODIFYING_CASE = 'Solo el abogado responsable de la causa puede modificarla.';
   static readonly FOR_DEACTIVATING_CASE = 'Solo el abogado responsable de la causa puede darla de baja.';
@@ -147,6 +187,9 @@ export class CaseInTerminalStateError extends BusinessRuleError {
   static readonly FOR_THIS_OPERATION = 'La causa se encuentra en un estado terminal y no admite esta operación.';
   /** The wording of V5 `:6141`: the acts of a prescribed case cannot be modified (HU28, D-99). */
   static readonly ACTS_OF_PRESCRIBED_CASE = 'La causa está prescripta: sus actos procesales no se pueden modificar.';
+  /** The wording of V6 `:7130`: nor given de baja (HU29, D-124); the contract says "anular". */
+  static readonly ACTS_OF_PRESCRIBED_CASE_CANNOT_BE_DEACTIVATED =
+    'La causa está prescripta: sus actos procesales no se pueden anular.';
 
   /** Same as {@link NotResponsibleLawyerError}: the default is HU26's wording, HU31 passes its own. */
   constructor(message = 'La causa se encuentra en un estado terminal y no admite actos procesales.') {
