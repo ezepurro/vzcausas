@@ -30,7 +30,7 @@ export
         deps backend-deps frontend-deps \
         backend-up backend-restart backend-logs backend-shell \
         frontend-up frontend-restart frontend-logs frontend-shell \
-        migrate-deploy migrate-dev migrate-create seed populate db-reset shell-db \
+        migrate-deploy migrate-dev migrate-create seed populate db-reset demo-seed demo-reset shell-db \
         test-unit test-int setup-storage \
         tools-up tools-stop openapi-build
 
@@ -182,6 +182,15 @@ populate: ## Populates the dev database with sample data (prisma/populate/popula
 db-reset: ## Empties the DB, reapplies migrations and the essential seed. Sample data after it: make populate
 	$(DC_DEV) exec backend npx prisma migrate reset --force
 	$(DC_DEV) exec backend npx prisma db seed
+	$(DC_DEV) restart backend
+
+demo-seed: ## Loads the demo data (prisma/demo/): 16 cases, 8 users. Needs an empty DB: make demo-reset
+	$(DC_DEV) exec backend npx ts-node --transpile-only prisma/demo/demo-seed.ts
+
+demo-reset: ## Empties the DB, reapplies migrations, essential seed and demo data. Not make populate
+	$(DC_DEV) exec backend npx prisma migrate reset --force
+	$(DC_DEV) exec backend npx prisma db seed
+	$(DC_DEV) exec backend npx ts-node --transpile-only prisma/demo/demo-seed.ts
 	$(DC_DEV) restart backend
 
 shell-db: ## Opens psql inside the postgres container (dev)
