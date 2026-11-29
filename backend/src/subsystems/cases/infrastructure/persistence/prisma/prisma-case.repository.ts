@@ -508,23 +508,25 @@ export class PrismaCaseRepository implements CaseRepository {
       .filter((state): state is string => state !== null);
   }
 
-  async countActiveByProceduralState(stateIds: readonly number[]): Promise<ReadonlyMap<number, number>> {
+  async countByProceduralState(stateIds: readonly number[]): Promise<ReadonlyMap<number, number>> {
     if (stateIds.length === 0) {
       return new Map();
     }
 
-    // Deliberately **not** {@link ACTIVE_CASE}: this is the one count that also
-    // excludes the initial state. And `currentStateId: { in }` already
-    // guarantees the relation exists, so that constant's `OR` — which is there
-    // to keep hand-written states alive — would be dead weight here. A case in
-    // a hand-written state belongs to no row of `procedural_states`, so it is
-    // left out by the `in` itself, with no clause of its own.
+    // Deliberately **not** {@link ACTIVE_CASE}: this is the one count that does not
+    // drop the terminal states (the `caseCount` of a state counts the cases that are
+    // in it, "Archivada" and "Prescripta" included, D-70) and the one that excludes
+    // the initial state. And `currentStateId: { in }` already guarantees the relation
+    // exists, so that constant's `OR` — which is there to keep hand-written states
+    // alive — would be dead weight here. A case in a hand-written state belongs to no
+    // row of `procedural_states`, so it is left out by the `in` itself, with no clause
+    // of its own. Only `active` (not given de baja) is filtered.
     const rows = await this.prisma.db.case.groupBy({
       by: ['currentStateId'],
       where: {
         active: true,
         currentStateId: { in: [...stateIds] },
-        currentState: { terminal: false, isInitial: false },
+        currentState: { isInitial: false },
       },
       _count: { _all: true },
     });
@@ -617,8 +619,8 @@ export class PrismaCaseRepository implements CaseRepository {
  * client and its qualifications.
  *
  * The initial state is **not** excluded here, on purpose: a freshly registered
- * case counts for those three. Only `countActiveByProceduralState` excludes it,
- * and it writes its own `where` for that reason.
+ * case counts for those three. Only `countByProceduralState` excludes it (and
+ * keeps the terminal states), and it writes its own `where` for that reason.
  *
  * **Exported for `reporting`** (HU41, ADR-002): the dashboards read the
  * database directly, but the definition of an active case is this subsystem's

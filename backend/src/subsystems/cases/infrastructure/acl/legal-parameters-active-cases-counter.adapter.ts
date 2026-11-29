@@ -5,8 +5,8 @@ import { CASE_REPOSITORY, CaseRepository } from '../../core/domain/ports/case/ca
 /**
  * Implements the {@link ActiveCasesCounterPort} that `legal-parameters`
  * declares, so its `GET /procedural-states` and
- * `GET /procedural-states/{stateId}` can show a real `activeCases` (§8.4)
- * instead of the `0` its stub answered.
+ * `GET /procedural-states/{stateId}` can show a real `caseCount` (V6 §3.4,
+ * D-70) and `GET /legal-qualifications` a real `activeCases` (§8.4).
  *
  * **The direction is the inverse of every other ACL adapter here, and that is
  * the point.** Everywhere else `cases` declares what it needs and another
@@ -38,13 +38,14 @@ export class LegalParametersActiveCasesCounterAdapter implements ActiveCasesCoun
    * a port that stopped keeping its promise.
    */
   async countByStates(stateIds: readonly number[]): Promise<ReadonlyMap<number, number>> {
-    return this.cases.countActiveByProceduralState(stateIds);
+    return this.cases.countByProceduralState(stateIds);
   }
 
   /**
    * Note this one does **not** go through
-   * `countActiveByProceduralState`: the predicates differ. For a legal
-   * qualification the initial state counts, and so does a hand-written one.
+   * `countByProceduralState`: the predicates differ. For a legal
+   * qualification only active cases count (not in a terminal state), the
+   * initial state counts, and so does a hand-written one.
    */
   async countByQualifications(qualificationIds: readonly number[]): Promise<ReadonlyMap<number, number>> {
     return this.cases.countActiveByLegalQualification(qualificationIds);

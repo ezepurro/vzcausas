@@ -10,7 +10,7 @@ import { getStatesQueryDto } from '../dtos/get-states.dto';
 import {
   ProceduralStateResponseDto,
   ProceduralStatesListResponseDto,
-  ProceduralStateWithActiveCasesResponseDto,
+  ProceduralStateWithCaseCountResponseDto,
 } from '../dtos/procedural-state.response.dto';
 import { RegisterProceduralStateRequestDto } from '../dtos/register-procedural-state.request.dto';
 import { UpdateProceduralStateRequestDto } from '../dtos/update-procedural-state.request.dto';
@@ -60,9 +60,9 @@ export class ProceduralStatesController {
   }
 
   @Get(':stateId')
-  async getById(@Param('stateId') stateIdParam: string): Promise<{ data: ProceduralStateWithActiveCasesResponseDto }> {
+  async getById(@Param('stateId') stateIdParam: string): Promise<{ data: ProceduralStateWithCaseCountResponseDto }> {
     const view = await this.getProceduralState.execute({ id: this.parseStateId(stateIdParam) });
-    return { data: ProceduralStateHttpMapper.toResponseWithActiveCases(view) };
+    return { data: ProceduralStateHttpMapper.toResponseWithCaseCount(view) };
   }
 
   /** HU17. */

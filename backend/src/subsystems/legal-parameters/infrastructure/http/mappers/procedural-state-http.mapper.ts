@@ -3,12 +3,12 @@ import { DayType } from '@subsystems/legal-parameters/core/domain/entities/day-t
 import { ProceduralStateJurisdictionEditError } from '@subsystems/legal-parameters/core/domain/errors/procedural-state.errors';
 import { RegisterProceduralStateCommand } from '@subsystems/legal-parameters/core/application/use-cases/register-procedural-state.use-case';
 import { UpdateProceduralStateCommand } from '@subsystems/legal-parameters/core/application/use-cases/update-procedural-state.use-case';
-import { ProceduralStateWithActiveCases } from '@subsystems/legal-parameters/core/application/read-models/procedural-state-with-active-cases';
+import { ProceduralStateWithCaseCount } from '@subsystems/legal-parameters/core/application/read-models/procedural-state-with-case-count';
 import { PaginatedResult } from '@shared/domain/paginated-result';
 import {
   ProceduralStateResponseDto,
   ProceduralStatesListResponseDto,
-  ProceduralStateWithActiveCasesResponseDto,
+  ProceduralStateWithCaseCountResponseDto,
 } from '../dtos/procedural-state.response.dto';
 import { RegisterProceduralStateRequestDto } from '../dtos/register-procedural-state.request.dto';
 import { UpdateProceduralStateRequestDto } from '../dtos/update-procedural-state.request.dto';
@@ -64,7 +64,7 @@ export class ProceduralStateHttpMapper {
     };
   }
 
-  /** Shape of `POST` and `PATCH`: no `activeCases`. */
+  /** Shape of `POST` and `PATCH`: no `caseCount`. */
   static toResponse(state: ProceduralState): ProceduralStateResponseDto {
     return {
       id: state.id,
@@ -79,17 +79,17 @@ export class ProceduralStateHttpMapper {
     };
   }
 
-  /** Shape of the `GET`s: adds `activeCases`, computed by `cases`. */
-  static toResponseWithActiveCases(view: ProceduralStateWithActiveCases): ProceduralStateWithActiveCasesResponseDto {
+  /** Shape of the `GET`s: adds `caseCount` (V6, D-70), computed by `cases`. */
+  static toResponseWithCaseCount(view: ProceduralStateWithCaseCount): ProceduralStateWithCaseCountResponseDto {
     return {
       ...ProceduralStateHttpMapper.toResponse(view.procState),
-      activeCases: view.activeCases,
+      caseCount: view.caseCount,
     };
   }
 
-  static toListResponse(result: PaginatedResult<ProceduralStateWithActiveCases>): ProceduralStatesListResponseDto {
+  static toListResponse(result: PaginatedResult<ProceduralStateWithCaseCount>): ProceduralStatesListResponseDto {
     return {
-      data: result.items.map((view) => ProceduralStateHttpMapper.toResponseWithActiveCases(view)),
+      data: result.items.map((view) => ProceduralStateHttpMapper.toResponseWithCaseCount(view)),
       pagination: {
         page: result.page,
         limit: result.limit,

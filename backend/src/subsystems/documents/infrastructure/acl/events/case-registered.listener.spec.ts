@@ -141,6 +141,20 @@ describe('CaseRegisteredListener', () => {
     });
   });
 
+  // D-143
+  it('con lawyer null (causa huérfana) crea la carpeta de la causa en Sin asignar', async () => {
+    const { assureSpace, storage, events } = await aSetUpStudio();
+    const listener = new CaseRegisteredListener(assureSpace, noCopy);
+
+    await listener.handle(aCaseRegisteredEvent({ eventId: 'evt-10', lawyer: null }));
+
+    expect(storage.folders.map((f) => f.name)).toEqual(
+      expect.arrayContaining(['Sin asignar', 'Penal', 'GÓMEZ, Ariel Fernando p.s.a. Robo calificado']),
+    );
+    expect(storage.folders.map((f) => f.name)).not.toContain('Ríos, Malena');
+    expect(events.published[0]).toMatchObject({ type: DOCUMENT_SPACE_ASSIGNED, caseId: 10, causedByEventId: 'evt-10' });
+  });
+
   it('no deja escapar el error y la falla queda anunciada por el caso de uso', async () => {
     const { assureSpace, storage, events } = await aSetUpStudio();
     storage.failNextWith(new DocumentStorageUnavailableError('TRANSIENT'));

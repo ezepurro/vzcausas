@@ -5,7 +5,7 @@ import { CASE_TEMPLATES_COPY_REQUESTED } from '../../../domain/ports/events/case
 import { CaseNotFoundError, NotResponsibleLawyerError } from '../../../domain/errors/case.errors';
 import { FakeCaseFolderState, FakeEventPublisher } from '../../../test-support/case-folder-fakes';
 import { FakeCaseRepository, FakeClock, FakePeopleLookup } from '../../../test-support/case-fakes';
-import { CLIENT, INITIAL_STATES, anActor, LAWYER, NOW, TODAY, aCase } from '../../../test-support/case-fixtures';
+import { CLIENT, INITIAL_STATES, anActor, anOrphanedCase, LAWYER, NOW, TODAY, aCase } from '../../../test-support/case-fixtures';
 import { RequestCaseFolder } from './request-case-folder.use-case';
 
 /**
@@ -204,6 +204,26 @@ describe('RequestCaseFolder', () => {
       id: LAWYER.id,
       lastName: 'Ríos',
       firstName: 'Malena',
+    });
+  });
+
+  // D-143
+  it('una causa huérfana (sin abogado) pide la carpeta igual, con lawyer null para que vaya a Sin asignar', async () => {
+    const { useCase, cases, folderState, outcomes, events } = build();
+    // Id distinto del de la causa que arma `build()`: el fake busca por id y se quedaría con la primera.
+    const orphaned = anOrphanedCase({ id: 2, sacNumber: '87654321' });
+    cases.add(orphaned);
+    events.onPublish = answerWith('CREATED', folderState, outcomes);
+
+    const result = await useCase.execute({ caseId: orphaned.id });
+
+    expect(result.outcome).toBe('CREATED');
+    expect(events.published).toHaveLength(1);
+    expect(events.published[0]).toMatchObject({
+      type: CASE_REGISTERED,
+      caseId: orphaned.id,
+      lawyer: null,
+      jurisdiction: { id: orphaned.jurisdictionId, label: 'Penal' },
     });
   });
 

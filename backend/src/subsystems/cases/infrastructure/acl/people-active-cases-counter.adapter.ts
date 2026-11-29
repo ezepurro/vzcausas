@@ -16,7 +16,7 @@ import { CASE_REPOSITORY, CaseRepository } from '../../core/domain/ports/case/ca
  *
  * **The predicate here is not the one for procedural states.** A case in the
  * initial state counts for its lawyer and its client; only
- * `countActiveByProceduralState` excludes it. That asymmetry is documented on
+ * `countByProceduralState` excludes it. That asymmetry is documented on
  * the port it belongs to, and getting it wrong here would hide exactly the
  * cases a freshly loaded firm has most of.
  */

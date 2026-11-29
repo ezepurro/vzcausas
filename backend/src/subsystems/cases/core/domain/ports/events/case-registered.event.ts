@@ -27,12 +27,15 @@ export interface CaseRegisteredEvent extends IntegrationEvent {
   readonly caseId: number;
   /** Case caption (carátula). */
   readonly caption: string;
-  /** Responsible lawyer. */
+  /**
+   * Responsible lawyer. `null` when the case is orphaned (D-143): its folder
+   * goes to `Causas/Sin asignar/{fuero}`, same as in `CaseModifiedEvent`.
+   */
   readonly lawyer: {
     readonly id: number;
     readonly lastName: string;
     readonly firstName: string;
-  };
+  } | null;
   /** Jurisdiction (fuero) of the case. */
   readonly jurisdiction: {
     readonly id: number;

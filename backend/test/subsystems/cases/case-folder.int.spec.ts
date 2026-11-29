@@ -218,6 +218,27 @@ describe('Carpeta de la causa en la nube (HU39)', () => {
       expect(expectData<FolderBody>(await retry(old.id), 200).status).toBe('CREATED');
     });
 
+    // D-143: antes respondía 500 (la causa huérfana no tiene abogado donde colgar la carpeta).
+    it('una causa huérfana (sin abogado) recibe su carpeta en Causas/Sin asignar/{fuero}; repetirlo no crea otra ni duplica Sin asignar', async () => {
+      const orphan = await createCase({ clientId: actors.clientId, responsibleLawyerId: null, createdByUserId: actors.userId });
+      const other = await createCase({ clientId: actors.clientId, responsibleLawyerId: null, createdByUserId: actors.userId, sacNumber: '99999999' });
+
+      const first = expectData<FolderBody>(await retry(orphan.id), 200);
+      const again = expectData<FolderBody>(await retry(orphan.id), 200);
+      expectData<FolderBody>(await retry(other.id), 200);
+
+      expect(Object.keys(first).sort()).toEqual(FOLDER_KEYS);
+      expect(first).toMatchObject({ status: 'CREATED', url: expect.any(String) });
+      expect(again.url).toBe(first.url);
+      const rows = await getPrisma().cloudFolder.findMany({ where: { kind: { in: ['UNASSIGNED', 'UNASSIGNED_JURISDICTION', 'CASE'] } } });
+      expect(rows.filter((row) => row.kind === 'UNASSIGNED')).toHaveLength(1);
+      expect(rows.filter((row) => row.kind === 'UNASSIGNED_JURISDICTION')).toHaveLength(1);
+      const caseRows = rows.filter((row) => row.kind === 'CASE');
+      expect(caseRows).toHaveLength(2);
+      expect(caseRows.every((row) => row.lawyerId === null)).toBe(true);
+      expect(storage.folders.map((folder) => folder.name)).toEqual(expect.arrayContaining(['Sin asignar']));
+    });
+
     it('dos pedidos a la vez crean una sola carpeta: la compuerta de folder_status la protege', async () => {
       const created = expectData<CaseBody>(await register({ createFolder: false }), 201);
 

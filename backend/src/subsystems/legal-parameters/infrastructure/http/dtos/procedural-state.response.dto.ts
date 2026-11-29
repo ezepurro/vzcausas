@@ -4,7 +4,7 @@ import { PaginationResponseDto } from '@shared/infrastructure/http/pagination/pa
 
 /**
  * Procedural state as `POST` and `PATCH` return it (contract V3 §3.4,
- * schema `ProceduralState`): without `activeCases`.
+ * schema `ProceduralState`): without `caseCount`.
  */
 export class ProceduralStateResponseDto {
   id!: number;
@@ -18,14 +18,15 @@ export class ProceduralStateResponseDto {
 
 /**
  * Procedural state as the `GET`s return it (schema
- * `ProceduralStateWithActiveCases`): the same fields plus `activeCases`.
+ * `ProceduralStateWithCaseCount`, contract V6 §3.4, D-70): the same fields plus
+ * `caseCount`, the cases that are in the state, active or not.
  */
-export class ProceduralStateWithActiveCasesResponseDto extends ProceduralStateResponseDto {
-  activeCases!: number;
+export class ProceduralStateWithCaseCountResponseDto extends ProceduralStateResponseDto {
+  caseCount!: number;
 }
 
 /** Body of `GET /procedural-states`. */
 export class ProceduralStatesListResponseDto {
-  data!: ProceduralStateWithActiveCasesResponseDto[];
+  data!: ProceduralStateWithCaseCountResponseDto[];
   pagination!: PaginationResponseDto;
 }

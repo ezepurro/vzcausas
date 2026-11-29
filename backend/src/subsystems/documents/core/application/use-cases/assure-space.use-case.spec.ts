@@ -49,6 +49,54 @@ describe('AssureSpace', () => {
     ]);
   });
 
+  // D-143
+  describe('causa huérfana (sin abogado)', () => {
+    it('crea Sin asignar > fuero > causa bajo la raíz de causas y la carpeta queda sin abogado', async () => {
+      const { assureSpace, storage, folders, rootCasesId } = await aSetUpStudio();
+
+      const result = await assureSpace.execute(aCommand({ lawyer: null }));
+
+      const created = storage.calls.filter((c) => c.method === 'createFolder').map((c) => c.reference.name);
+      expect(created).toEqual(['Sin asignar', 'Penal', 'GÓMEZ, Ariel Fernando p.s.a. Robo calificado']);
+      expect(storage.calls[0].reference.parentId).toBe(rootCasesId);
+      expect(result.path).toBe('Causas/Sin asignar/Penal/GÓMEZ, Ariel Fernando p.s.a. Robo calificado');
+      expect(folders.all().map((f) => f.key.kind)).toEqual([
+        'MAIN',
+        'ROOT_CASES',
+        'UNASSIGNED',
+        'UNASSIGNED_JURISDICTION',
+        'CASE',
+      ]);
+      const caseFolder = folders.all().find((f) => f.key.kind === 'CASE') as CloudFolder;
+      expect(caseFolder.lawyerId).toBeNull();
+    });
+
+    it('reutiliza Sin asignar y su fuero si ya existen: no los duplica para otra causa huérfana', async () => {
+      const { assureSpace, storage } = await aSetUpStudio();
+      await assureSpace.execute(aCommand({ lawyer: null }));
+      storage.calls.length = 0;
+
+      await assureSpace.execute(aCommand({ lawyer: null, caseId: 11, caseCaption: 'RUIZ s/ amparo' }));
+
+      expect(storage.calls.filter((c) => c.method === 'createFolder')).toHaveLength(1);
+      expect(storage.folders.filter((f) => f.name === 'Sin asignar')).toHaveLength(1);
+      expect(storage.folders.filter((f) => f.name === 'Penal')).toHaveLength(1);
+    });
+
+    it('es idempotente y publica DocumentSpaceAssigned; si Drive falla publica Failed', async () => {
+      const { assureSpace, storage, events } = await aSetUpStudio();
+      const first = await assureSpace.execute(aCommand({ lawyer: null }));
+      expect(await assureSpace.execute(aCommand({ lawyer: null }))).toEqual(first);
+      expect(events.ofType(DOCUMENT_SPACE_ASSIGNED)).toHaveLength(2);
+
+      storage.failNextWith(new DocumentStorageUnavailableError('TRANSIENT', 'timeout'));
+      await expect(assureSpace.execute(aCommand({ lawyer: null, caseId: 12 }))).rejects.toBeInstanceOf(
+        DocumentStorageUnavailableError,
+      );
+      expect(events.ofType(DOCUMENT_SPACE_CREATION_FAILED)).toHaveLength(1);
+    });
+  });
+
   it('nombra la carpeta de la causa solo con la carátula, sin id ni SAC (CA-39.2)', async () => {
     const { assureSpace, folders } = await aSetUpStudio();
 

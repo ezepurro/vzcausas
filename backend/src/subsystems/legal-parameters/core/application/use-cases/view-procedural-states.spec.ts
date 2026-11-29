@@ -54,7 +54,7 @@ describe('ViewProceduralStates', () => {
     useCase = new ViewProceduralStates(repository, counter);
   });
 
-  describe('activeCases', () => {
+  describe('caseCount', () => {
     it('pairs each state with its own count', async () => {
       repository.findPaginated.mockResolvedValue(
         aPage([aProceduralState({ id: 1 }), aProceduralState({ id: 2, name: 'Archivada' })]),
@@ -64,7 +64,7 @@ describe('ViewProceduralStates', () => {
 
       const result = await useCase.getAll({ page: 1, limit: 20 });
 
-      expect(result.items.map((view) => [view.procState.id, view.activeCases])).toEqual([
+      expect(result.items.map((view) => [view.procState.id, view.caseCount])).toEqual([
         [1, 7],
         [2, 3],
       ]);
@@ -75,7 +75,7 @@ describe('ViewProceduralStates', () => {
 
       const result = await useCase.getAll({ page: 1, limit: 20 });
 
-      expect(result.items[0].activeCases).toBe(0);
+      expect(result.items[0].caseCount).toBe(0);
     });
 
     it('asks for the counts of the whole page in a single call', async () => {

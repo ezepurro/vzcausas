@@ -22,7 +22,7 @@ import { createUser } from '../../shared/factories/user.factory';
  * Qué prueba esta suite y qué no (criterios de `backend/test/README.md`):
  *  - la forma exacta del contrato en cada endpoint, cada `code` de error una vez y lo
  *    que sólo la base puede probar (unicidad por fuero, concurrencia, orden, `ILIKE`,
- *    `activeCases`, baja lógica);
+ *    `caseCount`, baja lógica);
  *  - las variantes de cada regla de dominio (coherencia plazo/tipo de día, nombre
  *    reservado, renombrar a sí mismo) están en `procedural-states.spec.ts` y en los
  *    specs de `register-` y `update-procedural-state.use-case`;
@@ -31,7 +31,7 @@ import { createUser } from '../../shared/factories/user.factory';
 
 const URL = '/api/v1/procedural-states';
 
-/** Forma de los `GET` (`ProceduralStateWithActiveCases`). */
+/** Forma de los `GET` (`ProceduralStateWithCaseCount`). */
 interface ProceduralStateBody {
   id: number;
   name: string;
@@ -39,12 +39,12 @@ interface ProceduralStateBody {
   timeLimitDays: number;
   dayType: string;
   terminal: boolean;
-  activeCases: number;
+  caseCount: number;
   active: boolean;
 }
 
-/** Forma de `POST` y `PATCH` (`ProceduralState`): sin `activeCases`. */
-type SavedProceduralStateBody = Omit<ProceduralStateBody, 'activeCases'>;
+/** Forma de `POST` y `PATCH` (`ProceduralState`): sin `caseCount`. */
+type SavedProceduralStateBody = Omit<ProceduralStateBody, 'caseCount'>;
 
 const WRITE_PERMISSIONS = ['procedural-state:create', 'procedural-state:update', 'procedural-state:delete'];
 
@@ -186,7 +186,7 @@ describe('GET /api/v1/procedural-states', () => {
         timeLimitDays: 0,
         dayType: 'NONE',
         terminal: true,
-        activeCases: 0,
+        caseCount: 0,
         active: true,
       },
       {
@@ -196,7 +196,7 @@ describe('GET /api/v1/procedural-states', () => {
         timeLimitDays: 5,
         dayType: 'BUSINESS',
         terminal: false,
-        activeCases: 0,
+        caseCount: 0,
         active: true,
       },
       expect.objectContaining({ id: criminalSecond.stateId, jurisdiction: 'CRIMINAL' }),
@@ -271,7 +271,7 @@ describe('POST /api/v1/procedural-states', () => {
   });
 
   // CA-45.1
-  it('registra el estado: 201 en la forma del contrato, sin activeCases, persistido y en el listado de su fuero', async () => {
+  it('registra el estado: 201 en la forma del contrato, sin caseCount, persistido y en el listado de su fuero', async () => {
     const res = await post(aProceduralStateBody({ name: '  Oposición al requerimiento de elevación  ', terminal: true }));
 
     const data = expectData<SavedProceduralStateBody>(res, 201);
@@ -358,7 +358,7 @@ describe('POST /api/v1/procedural-states', () => {
 describe('GET /api/v1/procedural-states/:stateId', () => {
   const getById = (id: number | string) => server().get(`${URL}/${id}`).set(reader());
 
-  it('responde 200 con el estado en la forma del contrato, con activeCases', async () => {
+  it('responde 200 con el estado en la forma del contrato, con caseCount', async () => {
     const saved = await createProceduralState({ name: 'Citación a juicio', timeLimitDays: 5, dayType: 'CONSECUTIVE' });
 
     expect(expectData<ProceduralStateBody>(await getById(saved.stateId), 200)).toEqual({
@@ -368,7 +368,7 @@ describe('GET /api/v1/procedural-states/:stateId', () => {
       timeLimitDays: 5,
       dayType: 'CONSECUTIVE',
       terminal: false,
-      activeCases: 0,
+      caseCount: 0,
       active: true,
     });
   });
@@ -394,7 +394,7 @@ describe('PATCH /api/v1/procedural-states/:stateId', () => {
   const patch = (id: number | string, body: object, auth = writer()) => server().patch(`${URL}/${id}`).set(auth).send(body);
 
   // CA-17.1
-  it('modifica todos los campos, responde 200 sin activeCases y lo persiste', async () => {
+  it('modifica todos los campos, responde 200 sin caseCount y lo persiste', async () => {
     const saved = await createProceduralState({ name: 'Citación', timeLimitDays: 5, dayType: 'BUSINESS' });
 
     const res = await patch(saved.stateId, { name: 'Citación a juicio', timeLimitDays: 10, dayType: 'CONSECUTIVE', terminal: true });
@@ -534,24 +534,24 @@ describe('DELETE /api/v1/procedural-states/:stateId', () => {
 });
 
 /**
- * `activeCases` lo cuenta `cases`, dueño de la definición de causa activa (§4), y llega
- * por `ActiveCasesCounterPort`, que implementa
- * `cases/infrastructure/acl/legal-parameters-active-cases-counter.adapter.ts`. Se
- * verifica a través de la API, contra la base: el número que cruza el borde y la regla
- * de causa activa.
+ * `caseCount` (V6 §3.4, D-70; reemplazó a `activeCases`) lo cuenta `cases` y llega por
+ * `ActiveCasesCounterPort`, que implementa
+ * `cases/infrastructure/acl/legal-parameters-active-cases-counter.adapter.ts`. Cuenta las
+ * causas que están en el estado, activas o no (también las de un estado terminal); no
+ * cuenta las dadas de baja. Se verifica a través de la API, contra la base: el número que
+ * cruza el borde y esa regla.
  *
  * Lo que no se ve desde acá es el estado inicial: "Iniciada" no se lista ni se consulta
- * (404), así que su conteo (0, a diferencia del de abogados, clientes y calificaciones)
- * no tiene dónde mostrarse.
+ * (404), así que su conteo no tiene dónde mostrarse.
  */
-describe('activeCases de /api/v1/procedural-states', () => {
-  async function activeCasesInList() {
+describe('caseCount de /api/v1/procedural-states', () => {
+  async function caseCountInList() {
     const list = await server().get(URL).set(reader());
-    return new Map(expectPaginated<ProceduralStateBody>(list).map((state) => [state.id, state.activeCases]));
+    return new Map(expectPaginated<ProceduralStateBody>(list).map((state) => [state.id, state.caseCount]));
   }
 
-  async function activeCasesById(stateId: number) {
-    return expectData<ProceduralStateBody>(await server().get(`${URL}/${stateId}`).set(reader()), 200).activeCases;
+  async function caseCountById(stateId: number) {
+    return expectData<ProceduralStateBody>(await server().get(`${URL}/${stateId}`).set(reader()), 200).caseCount;
   }
 
   it('cuenta las causas de cada estado en el listado y en la consulta por id, con 0 para un estado sin causas', async () => {
@@ -563,17 +563,18 @@ describe('activeCases de /api/v1/procedural-states', () => {
     await createCaseInState(owner, conDos.stateId);
     await createCaseInState(owner, conUna.stateId);
 
-    expect(await activeCasesInList()).toEqual(
+    expect(await caseCountInList()).toEqual(
       new Map([
         [conDos.stateId, 2],
         [conUna.stateId, 1],
         [sinCausas.stateId, 0],
       ]),
     );
-    expect(await activeCasesById(conDos.stateId)).toBe(2);
+    expect(await caseCountById(conDos.stateId)).toBe(2);
   });
 
-  it('no cuenta la causa dada de baja ni la de estado escrito a mano; un estado terminal da 0; un renombrado sigue contando', async () => {
+  // V6 §3.4, D-70: `caseCount` cuenta las causas del estado, activas o no.
+  it('no cuenta la causa dada de baja ni la de estado escrito a mano; un estado terminal cuenta sus causas; un renombrado sigue contando', async () => {
     const owner = await aCaseOwner();
     const estado = await createProceduralState({ name: 'Alegato' });
     const terminal = await createProceduralState({ name: 'Archivada', terminal: true });
@@ -586,8 +587,9 @@ describe('activeCases de /api/v1/procedural-states', () => {
     // Agrupa por el id, no por el nombre: la causa referencia la fila por FK.
     await server().patch(`${URL}/${estado.stateId}`).set(writer()).send({ name: 'Alegato, renombrado' }).expect(200);
 
-    expect(await activeCasesById(estado.stateId)).toBe(1);
-    expect(await activeCasesById(terminal.stateId)).toBe(0);
+    expect(await caseCountById(estado.stateId)).toBe(1);
+    // Una causa archivada no es activa, pero está en el estado: la columna "Causas" la muestra.
+    expect(await caseCountById(terminal.stateId)).toBe(1);
   });
 });
 

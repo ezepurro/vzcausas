@@ -33,7 +33,7 @@ class SpyCaseQuery extends UnusedCaseRepository implements CaseRepository {
     return [];
   }
 
-  override async countActiveByProceduralState(stateIds: readonly number[]): Promise<ReadonlyMap<number, number>> {
+  override async countByProceduralState(stateIds: readonly number[]): Promise<ReadonlyMap<number, number>> {
     this.calls.push([...stateIds]);
     return this.counts;
   }
@@ -71,7 +71,7 @@ describe('LegalParametersActiveCasesCounterAdapter', () => {
 
   it('delega también la lista vacía, sin cortocircuitarla', async () => {
     // El guard de la lista vacía vive en el puerto, en un solo lugar
-    // (`PrismaCaseRepository.countActiveByProceduralState`). Duplicarlo acá
+    // (`PrismaCaseRepository.countByProceduralState`). Duplicarlo acá
     // sería una segunda copia que se puede desincronizar.
     const query = new SpyCaseQuery();
 

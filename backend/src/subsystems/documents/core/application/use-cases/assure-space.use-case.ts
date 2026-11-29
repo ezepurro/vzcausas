@@ -26,7 +26,9 @@ import { SetupCloudStorage } from './setup-cloud-storage.use-case';
 
 /**
  * Makes sure a case has its folder in the cloud (HU39): `Causas/{lawyer}/
- * {jurisdiction}/{caption}`, below the study's configured root (CA-39.3).
+ * {jurisdiction}/{caption}`, below the study's configured root (CA-39.3). A case
+ * with no responsible lawyer (orphaned, D-143) goes to `Causas/Sin asignar/
+ * {jurisdiction}/{caption}`; `Sin asignar` is created if it does not exist.
  *
  * If the study's root for cases is missing it is set up on the spot, see
  * {@link SetupCloudStorage}; `StudioRootNotConfiguredError` is only for a setup
@@ -117,16 +119,19 @@ export class AssureSpace {
       return this.toResult(existing);
     }
 
-    const lawyerName = FolderName.of(command.lawyer.folderLabel);
+    // Validated before anything is created. An orphaned case has no lawyer (D-143).
+    const lawyer = command.lawyer
+      ? { id: command.lawyer.id, name: FolderName.of(command.lawyer.folderLabel) }
+      : null;
     const jurisdictionName = FolderName.of(command.jurisdiction.folderLabel);
     const caseName = FolderName.of(command.caseCaption);
 
     const root = await this.findOrSetUpRootCases();
 
-    const jurisdiction = await this.chain.ensureJurisdictionFolder(root, {
-      lawyer: { id: command.lawyer.id, name: lawyerName },
-      jurisdiction: { id: command.jurisdiction.id, name: jurisdictionName },
-    });
+    const jurisdictionRef = { id: command.jurisdiction.id, name: jurisdictionName };
+    const jurisdiction = lawyer
+      ? await this.chain.ensureJurisdictionFolder(root, { lawyer, jurisdiction: jurisdictionRef })
+      : await this.chain.ensureUnassignedJurisdictionFolder(root, jurisdictionRef);
     // A caption is not unique, so a folder is never adopted by name at this level.
     const caseFolder = await this.chain.ensureFolder(
       FolderKey.forCase(command.caseId),
@@ -136,7 +141,7 @@ export class AssureSpace {
       {
         kind: 'CASE',
         caseId: command.caseId,
-        lawyerId: command.lawyer.id,
+        lawyerId: lawyer?.id ?? null,
         jurisdictionId: command.jurisdiction.id,
       },
     );

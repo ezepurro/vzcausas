@@ -114,7 +114,7 @@ export abstract class UnusedCaseRepository implements CaseRepository {
     throw new Error('Este spec no usa listCustomStates de CaseRepository.');
   }
 
-  async countActiveByProceduralState(_stateIds: readonly number[]): Promise<ReadonlyMap<number, number>> {
+  async countByProceduralState(_stateIds: readonly number[]): Promise<ReadonlyMap<number, number>> {
     throw new Error('Este spec no usa el conteo por estado procesal de CaseRepository.');
   }
 

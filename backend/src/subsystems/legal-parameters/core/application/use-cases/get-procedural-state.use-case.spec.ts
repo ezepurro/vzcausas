@@ -33,7 +33,7 @@ describe('GetProceduralState', () => {
 
     const result = await useCase.execute({ id: 7 });
 
-    expect(result.activeCases).toBe(4);
+    expect(result.caseCount).toBe(4);
     expect(counter.calls).toEqual([[7]]);
   });
 
@@ -42,7 +42,7 @@ describe('GetProceduralState', () => {
 
     const result = await useCase.execute({ id: 7 });
 
-    expect(result.activeCases).toBe(0);
+    expect(result.caseCount).toBe(0);
   });
 
   it('does not ask for counts when the state is not found', async () => {
