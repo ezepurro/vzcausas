@@ -192,6 +192,9 @@ demo-reset: ## Empties the DB, reapplies migrations, essential seed and demo dat
 	$(DC_DEV) exec backend npx prisma db seed
 	$(DC_DEV) exec backend npx ts-node --transpile-only prisma/demo/demo-seed.ts
 	$(DC_DEV) restart backend
+	@echo "Waiting for the backend to be healthy (the restart recreates the Drive structure)..."
+	$(DC_DEV) up -d --wait --wait-timeout 180 backend
+	@echo "Backend ready."
 
 shell-db: ## Opens psql inside the postgres container (dev)
 	$(DC_DEV) exec postgres psql -U $(POSTGRES_USER) -d $(POSTGRES_DB)
