@@ -15,6 +15,15 @@
         "process.env.VITE_USE_MOCKS='true';require('child_process').spawn('npm',['--prefix','frontend','run','dev','--','--port','5175','--strictPort'],{stdio:'inherit',shell:true,env:process.env}).on('exit',c=>process.exit(c??0))"
       ],
       "port": 5175
+    },
+    {
+      "name": "slides",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "-e",
+        "const h=require('http'),f=require('fs'),p=require('path'),d=p.join(require('os').homedir(),'Downloads');h.createServer((q,r)=>{const n=p.join(d,decodeURIComponent(q.url.split('?')[0]));if(!n.startsWith(d)||!n.endsWith('.html')||!f.existsSync(n)){r.writeHead(404);return r.end();}r.writeHead(200,{'content-type':'text/html; charset=utf-8'});f.createReadStream(n).pipe(r);}).listen(5190)"
+      ],
+      "port": 5190
     }
   ]
 }

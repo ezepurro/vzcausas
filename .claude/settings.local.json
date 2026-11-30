@@ -16,6 +16,9 @@
       "Bash(git commit:*)",
       "PowerShell(git push:*)",
       "PowerShell(git commit:*)"
+    ],
+    "additionalDirectories": [
+      "c:\\Users\\cipol\\programacion\\Seminario\\vzcausas\\docker"
     ]
   },
   "hooks": {

@@ -29,8 +29,8 @@ export interface DemoUser {
 
 /** Todos con la misma contraseña (`DEMO_PASSWORD`), salvo Villalba, que no ingresa. */
 export const DEMO_USERS: readonly DemoUser[] = [
-  { username: 'lu.cipolla.del', lastName: 'Cipolla', firstName: 'Luciano', email: 'lu.cipolla.del@gmail.com', roles: ['ADMINISTRATOR', 'LAWYER'], registrationNumber: '1-50002' },
-  { username: 'matecr361', lastName: 'Castro', firstName: 'Mateo', email: 'matecr361@gmail.com', roles: ['LAWYER'], registrationNumber: '1-50004' },
+  { username: 'luciano', lastName: 'Cipolla', firstName: 'Luciano', email: 'lu.cipolla.del@gmail.com', roles: ['ADMINISTRATOR', 'LAWYER'], registrationNumber: '1-50002' },
+  { username: 'castro', lastName: 'Castro', firstName: 'Mateo', email: 'matecr361@gmail.com', roles: ['LAWYER'], registrationNumber: '1-50004' },
   { username: 'ezequiel.purro', lastName: 'Purro', firstName: 'Ezequiel', email: 'ezequiel.purro@gmail.com', roles: ['LAWYER'], registrationNumber: '1-50006' },
   { username: 'facuchofiorani', lastName: 'Fiorani', firstName: 'Facundo', email: 'facuchofiorani@gmail.com', roles: ['LAWYER'], registrationNumber: '1-50003' },
   { username: 'gamondsantiago2', lastName: 'Gamond', firstName: 'Santiago', email: 'gamondsantiago2@gmail.com', roles: ['LAWYER'], registrationNumber: '1-50005' },
@@ -42,7 +42,7 @@ export const DEMO_USERS: readonly DemoUser[] = [
 ];
 
 /** Quien da de baja a Villalba y reasigna (queda en `case_responsible_changes`). */
-export const REMOVAL_BY_USERNAME = 'lu.cipolla.del';
+export const REMOVAL_BY_USERNAME = 'luciano';
 
 // ─── Clientes ────────────────────────────────────────────────────────────────
 
@@ -130,6 +130,8 @@ export interface DemoCase {
   declaration?: { date: string; resolution: string; grounds: string };
   /** Causa huérfana: desde cuándo y quién era el responsable. */
   orphan?: { since: string; previousLawyer: string };
+  /** Nace con su carpeta en Drive: la pide `demo-folders.ts`, con el backend ya levantado. */
+  withFolder?: boolean;
 }
 
 const instructor = (name: string, ext: string) => ({ name, phone: `0351 448-${ext}0`, extension: ext });
@@ -141,7 +143,7 @@ export const DEMO_CASES: readonly DemoCase[] = [
   // ── Cipolla (Flujo 2.2) ──────────────────────────────────────────────────
   {
     key: 'perez',
-    lawyer: 'lu.cipolla.del',
+    lawyer: 'luciano',
     jurisdiction: 'CRIMINAL',
     role: 'DEFENSA',
     client: 'perez',
@@ -165,7 +167,7 @@ export const DEMO_CASES: readonly DemoCase[] = [
   },
   {
     key: 'quiroga',
-    lawyer: 'lu.cipolla.del',
+    lawyer: 'luciano',
     jurisdiction: 'CRIMINAL',
     role: 'DEFENSA',
     client: 'quiroga',
@@ -433,7 +435,8 @@ export const DEMO_CASES: readonly DemoCase[] = [
   // ── Castro (Flujo 4: queda sin asignar) ──────────────────────────────────
   {
     key: 'castro-sumario',
-    lawyer: 'matecr361',
+    withFolder: true,
+    lawyer: 'castro',
     jurisdiction: 'ADMINISTRATIVE',
     role: 'DEFENSA',
     client: 'medina',
